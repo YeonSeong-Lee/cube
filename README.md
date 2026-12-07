@@ -25,7 +25,13 @@ npm install screen-cube three
 ```ts
 import { createScreenCube } from "screen-cube";
 
-const cube = createScreenCube(document.querySelector<HTMLCanvasElement>("#cube")!, {
+const canvas = document.querySelector<HTMLCanvasElement>("#cube")!;
+
+// With no options, the screens show the six colours of a Rubik's cube, one per face to begin with.
+createScreenCube(canvas);
+
+// Or give it your own channels.
+const cube = createScreenCube(canvas, {
   sources: [
     { title: "One", image: "/one.jpg", video: "/one.mp4" },
     { title: "Two", image: "/two.jpg" },
@@ -44,13 +50,23 @@ transparent, so whatever is behind it shows through.
 
 Each source is one channel. A screen tuned to it shows, in order of what is available:
 
-1. a card with the `title` in the accent colour, from the start;
+1. a card in its `color` (near-black by default) with the `title` in the accent colour, from the start;
 2. the `image`, once it has loaded, cropped to a square from its middle;
 3. the `video`, from its first frame, cropped the same way.
 
 Any of the three can be left out, and a picture that fails to load leaves the one before it in place. Videos are
 muted, play inline and loop; with `start` set, a video loops back to that second instead of to the beginning.
 Stills are worth giving alongside videos: they are what small screens, Save-Data and reduced motion get.
+
+`defaultSources`, used when `sources` is left out, is six cards in the colours of a Rubik's cube, in face order:
+red, orange, white, yellow, green, blue. Each face starts on its own colour, though about two screens in five are
+tinted, mirrored or zoomed like any other channel. Mix them with your own channels, or put a video on them:
+
+```ts
+import { defaultSources } from "screen-cube";
+
+createScreenCube(canvas, { sources: defaultSources.map((source) => ({ ...source, video: "/clip.mp4" })) });
+```
 
 ### In a component
 
@@ -85,13 +101,13 @@ addEventListener("scroll", () => {
 
 ## API
 
-### `createScreenCube(canvas, options): ScreenCube`
+### `createScreenCube(canvas, options?): ScreenCube`
 
 Starts the cube on `canvas` and returns its handle. Throws if `sources` is empty or the browser gives no WebGL.
 
 | option | default | |
 | --- | --- | --- |
-| `sources` | required | `{ title?, image?, video?, start? }[]`, one per channel. |
+| `sources` | `defaultSources` | `{ title?, color?, image?, video?, start? }[]`, one per channel. |
 | `program` | `defaultProgram` | `(screen, epoch, count) => channel`: what each screen shows, per epoch. See below. |
 | `accent` | `#d6fb41` | Any CSS colour. The cards' text and a light on the cube. |
 | `bodyColor` | `#111311` | The cube's plastic. |
@@ -143,8 +159,8 @@ const together: Program = (_screen, epoch) => epoch;
 createScreenCube(canvas, { sources, program: mosaic });
 ```
 
-Exported types: `ScreenCube`, `ScreenCubeOptions`, `ScreenCubeInput`, `ScreenCubeState`, `Source`, `Program`,
-`Screen`.
+Also exported: `defaultSources`, `defaultProgram`, and the types `ScreenCube`, `ScreenCubeOptions`,
+`ScreenCubeInput`, `ScreenCubeState`, `Source`, `Program`, `Screen`.
 
 ## Behaviour and cost
 

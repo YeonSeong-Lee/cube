@@ -2,4 +2,4 @@ node_modules
 dist
 *.tgz
 .DS_Store
-demo/_clip.mp4
+demo/*.mp4

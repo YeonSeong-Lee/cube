@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createCube } from "../src/cube-state";
-import { defaultProgram, sheetLayout, wrapChannel } from "../src/broadcast";
+import { defaultProgram, defaultSources, sheetLayout, wrapChannel } from "../src/broadcast";
 
 describe("every screen always has a channel to show", () => {
   it("wraps whatever a program returns onto an existing channel", () => {
@@ -38,5 +38,18 @@ describe("the sheet of pictures", () => {
       expect(rows * cell).toBeLessThanOrEqual(4096);
     }
     expect(sheetLayout(7)).toEqual({ columns: 3, rows: 3, cell: 256 });
+  });
+});
+
+describe("the default channels", () => {
+  it("start as a solved Rubik's cube: one colour per face, opposite faces paired", () => {
+    const { screens } = createCube();
+    const colourOf = (face: number) =>
+      new Set(screens.filter((s) => s.face === face).map((s) => defaultSources[defaultProgram(s, 0, defaultSources.length)].color));
+    const faces = [0, 1, 2, 3, 4, 5].map(colourOf);
+    for (const colours of faces) expect(colours.size).toBe(1);
+    expect(new Set(faces.map((colours) => [...colours][0])).size).toBe(6);
+    const pairs = [[0, 1], [2, 3], [4, 5]].map(([a, b]) => [...faces[a], ...faces[b]].sort().join(" "));
+    expect(pairs).toEqual(["#c41e3a #ff5800", "#ffd500 #ffffff", "#0051ba #009e60"]);
   });
 });

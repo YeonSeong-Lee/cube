@@ -4,13 +4,13 @@ import {
   ShaderMaterial, Vector2, Vector3, WebGLRenderer,
 } from "three";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
-import { createBroadcast, defaultProgram, wrapChannel, type Program, type Source } from "./broadcast";
+import { createBroadcast, defaultProgram, defaultSources, wrapChannel, type Program, type Source } from "./broadcast";
 import { createCube, nextTwist, poseDuring, settle, type Twist } from "./cube-state";
 import { fragmentShader, vertexShader } from "./shaders";
 
 export interface ScreenCubeOptions {
-  /** One entry per channel. At least one. */
-  sources: Source[];
+  /** One entry per channel. At least one. Default {@link defaultSources}: the six colours of a Rubik's cube. */
+  sources?: readonly Source[];
   /** Which channel each screen shows, and when; see {@link defaultProgram}. */
   program?: Program;
   /** Glow, and the title on a card. Any CSS colour. Default `#d6fb41`. */
@@ -74,9 +74,9 @@ const span = 3 * Math.sqrt(3);
 const ease = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
 
 /** Starts a cube drawing on `canvas`. Throws if the browser can give it no WebGL. */
-export function createScreenCube(canvas: HTMLCanvasElement, options: ScreenCubeOptions): ScreenCube {
-  if (!options.sources.length) throw new Error("screen-cube: `sources` needs at least one channel");
-  const { sources, program = defaultProgram, accent = "#d6fb41", bodyColor = "#111311" } = options;
+export function createScreenCube(canvas: HTMLCanvasElement, options: ScreenCubeOptions = {}): ScreenCube {
+  const { sources = defaultSources, program = defaultProgram, accent = "#d6fb41", bodyColor = "#111311" } = options;
+  if (!sources.length) throw new Error("screen-cube: `sources` needs at least one channel");
   const twistSeconds = options.timing?.twist ?? 0.72;
   const restSeconds = options.timing?.rest ?? 0.55;
   const epochSeconds = options.timing?.epoch ?? 5.5;

@@ -5,6 +5,8 @@ import type { Screen } from "./cube-state";
 export interface Source {
   /** Shown on the card until a picture arrives, and the only thing shown if none ever does. */
   title?: string;
+  /** The card's own colour, any CSS colour. Default a near-black. */
+  color?: string;
   /** A still, used while the video loads and for devices that never play it. */
   image?: string;
   video?: string;
@@ -20,6 +22,15 @@ export type Program = (screen: Screen, epoch: number, count: number) => number;
  * whole line-up on by one. The twists then shuffle the faces into a mosaic.
  */
 export const defaultProgram: Program = (screen, epoch, count) => (screen.face + epoch) % count;
+
+/**
+ * The six colours of a Rubik's cube, in face order (+x, -x, +y, -y, +z, -z): right red, left orange,
+ * up white, down yellow, front green, back blue. With {@link defaultProgram} each face starts on one colour, as
+ * on a solved cube, though the screens' own tints still shift some of them.
+ */
+export const defaultSources: readonly Source[] = Object.freeze(
+  ["#c41e3a", "#ff5800", "#ffffff", "#ffd500", "#009e60", "#0051ba"].map((color) => Object.freeze({ color })),
+);
 
 /** Folds any number, however a program computed it, onto a channel that exists. */
 export const wrapChannel = (value: number, count: number) => {
@@ -44,7 +55,7 @@ export interface BroadcastOptions {
   changed: () => void;
 }
 
-export function createBroadcast(sources: Source[], options: BroadcastOptions) {
+export function createBroadcast(sources: readonly Source[], options: BroadcastOptions) {
   const { columns, rows, cell } = sheetLayout(sources.length, options.resolution);
   const canvas = document.createElement("canvas");
   canvas.width = columns * cell;
@@ -63,9 +74,9 @@ export function createBroadcast(sources: Source[], options: BroadcastOptions) {
     const { x, y } = origin(index);
     context.drawImage(source, (width - side) / 2, (height - side) / 2, side, side, x, y, cell, cell);
   };
-  const card = (index: number, title = "") => {
+  const card = (index: number, { title = "", color = "#141614" }: Source) => {
     const { x, y } = origin(index);
-    context.fillStyle = "#141614";
+    context.fillStyle = color;
     context.fillRect(x, y, cell, cell);
     if (!title) return;
     context.fillStyle = options.accent;
@@ -98,7 +109,7 @@ export function createBroadcast(sources: Source[], options: BroadcastOptions) {
   let fresh = true;
   const players: ({ video: HTMLVideoElement; fresh: boolean; shown: boolean; blocked?: boolean } | undefined)[] = [];
   // Cards fill every square, so a channel with no picture, or one that fails to load, is still a screen.
-  sources.forEach((source, index) => card(index, source.title));
+  sources.forEach((source, index) => card(index, source));
   sources.forEach((source, index) => {
     if (!source.image) return;
     const image = new Image();
