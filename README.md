@@ -164,6 +164,10 @@ Exported types: `ScreenCube`, `ScreenCubeOptions`, `ScreenCubeInput`, `ScreenCub
 The pictures are copied onto a canvas and uploaded to WebGL, so media from another origin must be served with CORS
 headers (`Access-Control-Allow-Origin`), or the browser refuses the upload. Same-origin media needs nothing.
 
+A picture that cannot be uploaded is left out, with a warning in the console, and its channel keeps its card. With the
+default `crossOrigin: "anonymous"` the browser already refuses to load such media; with `null` it loads, and the cube
+checks each picture before it reaches the shared texture, so one bad source cannot freeze the others.
+
 ## Develop
 
 ```sh

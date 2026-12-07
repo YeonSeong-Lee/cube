@@ -75,9 +75,28 @@ export function createBroadcast(sources: Source[], options: BroadcastOptions) {
     context.fillText(title, x + cell / 2, y + cell / 2, cell - cell * 0.125);
   };
 
+  /**
+   * Whether a picture can go on the sheet. One from another origin without CORS headers would taint
+   * it, and a tainted canvas is never uploaded again: every screen would freeze, not only its own.
+   * The test spends a throwaway 1px canvas, since a canvas once tainted stays so.
+   */
+  const readable = (source: CanvasImageSource, index: number) => {
+    const probe = document.createElement("canvas").getContext("2d");
+    if (!probe) return true;
+    probe.drawImage(source, 0, 0, 1, 1);
+    try {
+      probe.getImageData(0, 0, 1, 1);
+      return true;
+    } catch {
+      const { image, video } = sources[index];
+      console.warn(`screen-cube: ${video ?? image} is from another origin without CORS headers; its card is shown instead`);
+      return false;
+    }
+  };
+
   let disposed = false;
   let fresh = true;
-  const players: ({ video: HTMLVideoElement; fresh: boolean; shown: boolean } | undefined)[] = [];
+  const players: ({ video: HTMLVideoElement; fresh: boolean; shown: boolean; blocked?: boolean } | undefined)[] = [];
   // Cards fill every square, so a channel with no picture, or one that fails to load, is still a screen.
   sources.forEach((source, index) => card(index, source.title));
   sources.forEach((source, index) => {
@@ -87,7 +106,7 @@ export function createBroadcast(sources: Source[], options: BroadcastOptions) {
     if (options.crossOrigin) image.crossOrigin = options.crossOrigin;
     image.onload = () => {
       // Once a video frame has landed, the still must not paint over it.
-      if (disposed || players[index]?.shown) return;
+      if (disposed || players[index]?.shown || !readable(image, index)) return;
       cover(image, image.naturalWidth, image.naturalHeight, index);
       fresh = true;
       options.changed();
@@ -147,7 +166,7 @@ export function createBroadcast(sources: Source[], options: BroadcastOptions) {
       if (wanted === on) return;
       wanted = on;
       for (const player of players) {
-        if (!player) continue;
+        if (!player || player.blocked) continue;
         if (on) play(player.video);
         else player.video.pause();
       }
@@ -155,8 +174,14 @@ export function createBroadcast(sources: Source[], options: BroadcastOptions) {
     /** Copies any new video frames onto the sheet; true when it needs uploading again. */
     update() {
       for (const [index, player] of players.entries()) {
-        if (!player?.fresh || player.video.readyState < 2) continue;
+        if (!player?.fresh || player.blocked || player.video.readyState < 2) continue;
         player.fresh = false;
+        // A video's origin cannot change, so its first frame decides for good.
+        if (!player.shown && !readable(player.video, index)) {
+          player.blocked = true;
+          player.video.pause();
+          continue;
+        }
         player.shown = true;
         cover(player.video, player.video.videoWidth, player.video.videoHeight, index);
         fresh = true;
