@@ -1,0 +1,378 @@
+import {
+  DirectionalLight, Euler, HemisphereLight, InstancedBufferAttribute, InstancedMesh, Group, Material,
+  MathUtils, Matrix4, MeshStandardMaterial, PerspectiveCamera, PlaneGeometry, Quaternion, Scene,
+  ShaderMaterial, Vector2, Vector3, WebGLRenderer,
+} from "three";
+import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
+import { createBroadcast, defaultProgram, wrapChannel, type Program, type Source } from "./broadcast";
+import { createCube, nextTwist, poseDuring, settle, type Twist } from "./cube-state";
+import { fragmentShader, vertexShader } from "./shaders";
+
+export interface ScreenCubeOptions {
+  /** One entry per channel. At least one. */
+  sources: Source[];
+  /** Which channel each screen shows, and when; see {@link defaultProgram}. */
+  program?: Program;
+  /** Glow, and the title on a card. Any CSS colour. Default `#d6fb41`. */
+  accent?: string;
+  /** The cube's own plastic. Default `#111311`. */
+  bodyColor?: string;
+  /** Seconds a quarter turn takes, how long the cube rests between turns, and how long a line-up lasts. */
+  timing?: { twist?: number; rest?: number; epoch?: number };
+  /**
+   * Where the cube sits in the canvas, asked again whenever the canvas is resized. `fit` is the cube's
+   * size as a fraction of the canvas's shorter side (default 0.72); `lift` moves it up by that fraction
+   * of the canvas's height (negative moves it down, default 0).
+   */
+  layout?: (size: { width: number; height: number }) => { fit?: number; lift?: number };
+  /** Where a drag turns the cube. The canvas by default; `false` switches dragging off. */
+  dragTarget?: HTMLElement | false;
+  /** Most videos to play at once. Default: all of them, 3 on a small or touch screen, none on Save-Data. */
+  maxVideos?: number;
+  /** Needed for media from another origin, which must also send CORS headers. Default `"anonymous"`. */
+  crossOrigin?: "anonymous" | "use-credentials" | null;
+  /** Pixels on a side given to each channel on the sheet. Default 256. */
+  resolution?: number;
+  /** The most the renderer's pixel ratio may reach. Default 1.75. */
+  maxPixelRatio?: number;
+  /** Start still and silent. Default: follows the visitor's `prefers-reduced-motion`. */
+  reducedMotion?: boolean;
+  /** WebGL was lost or a frame could not be drawn. The cube stops; this is where to show something else. */
+  onError?: (error: Error) => void;
+}
+
+/** What can change while the cube is on the page. */
+export interface ScreenCubeInput {
+  /** Stops all work. Resumes when set back. */
+  paused: boolean;
+  /** 0 is the cube whole; 1 has it pulled apart, shrunk and turned away. Scroll can drive this. */
+  spread: number;
+  /** A still cube, no videos, and the screens fully lit. Dragging still works. */
+  reducedMotion: boolean;
+}
+
+export interface ScreenCubeState {
+  /** Quarter turns finished so far. */
+  twists: number;
+  /** How many line-ups have come and gone. */
+  epoch: number;
+  /** Videos playing right now. */
+  playing: number;
+  /** The cube's orientation, as a quaternion `[x, y, z, w]`. */
+  pose: [number, number, number, number];
+}
+
+export interface ScreenCube {
+  update(input: Partial<ScreenCubeInput>): void;
+  readonly state: ScreenCubeState;
+  /** Releases the renderer, listeners, textures and videos. The canvas is left in the page. */
+  dispose(): void;
+}
+
+// The cube's corner-to-corner span; the camera is set back until this fits the canvas.
+const span = 3 * Math.sqrt(3);
+const ease = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
+
+/** Starts a cube drawing on `canvas`. Throws if the browser can give it no WebGL. */
+export function createScreenCube(canvas: HTMLCanvasElement, options: ScreenCubeOptions): ScreenCube {
+  if (!options.sources.length) throw new Error("screen-cube: `sources` needs at least one channel");
+  const { sources, program = defaultProgram, accent = "#d6fb41", bodyColor = "#111311" } = options;
+  const twistSeconds = options.timing?.twist ?? 0.72;
+  const restSeconds = options.timing?.rest ?? 0.55;
+  const epochSeconds = options.timing?.epoch ?? 5.5;
+  const count = sources.length;
+  const channelFor: Program = (screen, epoch, total) => wrapChannel(program(screen, epoch, total), total);
+
+  let input: ScreenCubeInput = {
+    paused: false,
+    spread: 0,
+    reducedMotion: options.reducedMotion ?? matchMedia("(prefers-reduced-motion: reduce)").matches,
+  };
+  let disposed = false, frame = 0, last = 0, clock = 0, onScreen = true;
+
+  const renderer = new WebGLRenderer({ canvas, antialias: true, alpha: true });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, options.maxPixelRatio ?? 1.75));
+  renderer.setClearColor(0x000000, 0);
+  const scene = new Scene();
+  const camera = new PerspectiveCamera(30, 1, 1, 80);
+  const key = new DirectionalLight(0xffffff, 2.4);
+  key.position.set(4, 7, 9);
+  const glow = new DirectionalLight(accent, 0.9);
+  glow.position.set(-6, -5, 4);
+  scene.add(new HemisphereLight(0xffffff, 0x0b0b0b, 0.7), key, glow);
+
+  const { cubies, screens } = createCube();
+  const group = new Group();
+  const bodies = new InstancedMesh(
+    new RoundedBoxGeometry(0.94, 0.94, 0.94, 2, 0.07),
+    new MeshStandardMaterial({ color: bodyColor, roughness: 0.46, metalness: 0.2 }),
+    cubies.length,
+  );
+  const request = () => {
+    if (!disposed && !frame) frame = requestAnimationFrame(render);
+  };
+  const broadcast = createBroadcast(sources, {
+    resolution: options.resolution,
+    crossOrigin: options.crossOrigin === undefined ? "anonymous" : options.crossOrigin,
+    accent,
+    changed: request,
+  });
+  const uniforms = {
+    uSheet: { value: broadcast.texture },
+    uGrid: { value: new Vector2(broadcast.grid.columns, broadcast.grid.rows) },
+    uTime: { value: 0 },
+    uLevel: { value: 1 },
+  };
+  const geometry = new PlaneGeometry(0.86, 0.86);
+  const channel = new InstancedBufferAttribute(new Float32Array(screens.length), 1);
+  const switched = new InstancedBufferAttribute(new Float32Array(screens.length).fill(-10), 1);
+  const look = new InstancedBufferAttribute(new Float32Array(screens.length * 4), 4);
+  const pick = (seed: number, salt: number) => (seed * salt) % 1;
+  for (const screen of screens) {
+    channel.setX(screen.index, channelFor(screen, 0, count));
+    // Most screens show the recording as it is; the rest are tinted, mirrored or pushed in.
+    look.setXYZW(
+      screen.index,
+      pick(screen.seed, 7.31) < 0.6 ? 0 : 1 + Math.floor(pick(screen.seed, 53.7) * 5),
+      Number(pick(screen.seed, 17.9) < 0.22),
+      1 + pick(screen.seed, 29.3) ** 2 * 0.9,
+      screen.seed,
+    );
+  }
+  geometry.setAttribute("aChannel", channel);
+  geometry.setAttribute("aSwitch", switched);
+  geometry.setAttribute("aLook", look);
+  const faces = new InstancedMesh(
+    geometry,
+    new ShaderMaterial({ uniforms, vertexShader, fragmentShader }),
+    screens.length,
+  );
+  // Instances spread far beyond the first bounds once the cube comes apart.
+  bodies.frustumCulled = faces.frustumCulled = false;
+  group.add(bodies, faces);
+  scene.add(group);
+
+  // A corner faces the viewer, as on a cube held up to be looked at.
+  const spin = new Quaternion().setFromEuler(new Euler(0.56, -0.74, 0.2));
+  const vertical = new Vector3(0, 1, 0), horizontal = new Vector3(1, 0, 0);
+  const step = new Quaternion();
+  const drift = 0.2;
+  const velocity = { yaw: drift, pitch: 0 };
+  const rotate = (yaw: number, pitch: number) => {
+    spin.premultiply(step.setFromAxisAngle(vertical, yaw))
+      .premultiply(step.setFromAxisAngle(horizontal, pitch)).normalize();
+  };
+  let drag: { id: number; x: number; y: number; time: number; moved: boolean } | null = null;
+  let twist: Twist | null = null, previous: Twist | null = null;
+  let twistAmount = 0, rest = 1.6, twists = 0, epoch = 0;
+  const pending = new Map<number, { at: number; channel: number }>();
+  const position = new Vector3(), quaternion = new Quaternion(), scale = new Vector3();
+  const matrix = new Matrix4(), placed = cubies.map(() => new Matrix4());
+
+  const shown = () => !input.paused && onScreen && !document.hidden;
+  const render = (now: number) => {
+    frame = 0;
+    if (disposed || !shown()) return;
+    const dt = Math.min(0.05, Math.max(0, (now - last) / 1000));
+    last = now;
+    const moving = !input.reducedMotion;
+    if (moving) {
+      clock += dt;
+      if (twist) {
+        twistAmount += dt / twistSeconds;
+        if (twistAmount >= 1) {
+          settle(cubies, twist);
+          previous = twist;
+          twist = null;
+          rest = restSeconds;
+          twists++;
+        }
+      } else if ((rest -= dt) <= 0) {
+        twist = nextTwist(previous);
+        twistAmount = 0;
+      }
+      if (!drag) {
+        const settleRate = 1 - Math.exp(-dt * 1.8);
+        velocity.yaw += (drift - velocity.yaw) * settleRate;
+        velocity.pitch += (0 - velocity.pitch) * settleRate;
+        rotate(velocity.yaw * dt, velocity.pitch * dt);
+      }
+      const current = Math.floor(clock / epochSeconds);
+      if (current !== epoch) {
+        epoch = current;
+        // A new line-up ripples across the screens instead of cutting everywhere at once.
+        for (const screen of screens) {
+          const next = channelFor(screen, epoch, count);
+          if (next !== channel.getX(screen.index))
+            pending.set(screen.index, { at: clock + screen.seed * 1.4, channel: next });
+        }
+      }
+      for (const [index, change] of pending) {
+        if (clock < change.at) continue;
+        channel.setX(index, change.channel);
+        switched.setX(index, clock);
+        channel.needsUpdate = switched.needsUpdate = true;
+        pending.delete(index);
+      }
+    }
+    // With motion reduced the screens hold one steady picture: fully warmed up, no flicker.
+    uniforms.uTime.value = moving ? clock : 100;
+    uniforms.uLevel.value = 1 - 0.35 * input.spread;
+    const amount = twist ? ease(Math.min(1, twistAmount)) : 0;
+    const spread = 1 + 2.8 * input.spread * input.spread;
+    scale.setScalar(1 - 0.25 * input.spread);
+    for (const [index, cubie] of cubies.entries()) {
+      poseDuring(cubie, twist, amount, position, quaternion);
+      placed[index].compose(position.multiplyScalar(spread), quaternion, scale);
+      bodies.setMatrixAt(index, placed[index]);
+    }
+    for (const screen of screens)
+      faces.setMatrixAt(screen.index, matrix.multiplyMatrices(placed[screen.cubie], screen.local));
+    bodies.instanceMatrix.needsUpdate = faces.instanceMatrix.needsUpdate = true;
+    // Spreading turns the cube as it goes; spreading back returns exactly the same pose.
+    group.quaternion.setFromAxisAngle(vertical, input.spread * 1.9).multiply(spin);
+    broadcast.setPlaying(moving);
+    broadcast.update();
+    try {
+      renderer.render(scene, camera);
+    } catch (error) {
+      fail(error);
+      return;
+    }
+    if (moving) frame = requestAnimationFrame(render);
+  };
+  const fail = (error: unknown) => {
+    cancelAnimationFrame(frame);
+    frame = 0;
+    broadcast.setPlaying(false);
+    options.onError?.(error instanceof Error ? error : new Error(String(error)));
+  };
+
+  // Recordings are asked for only once the cube is on show and moving, and never on a metered connection.
+  const connection = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection;
+  let tuned = false;
+  const sync = () => {
+    if (shown()) {
+      if (!tuned && !input.reducedMotion) {
+        tuned = true;
+        const small = matchMedia("(max-width: 760px), (pointer: coarse)").matches;
+        broadcast.start(options.maxVideos ?? (connection?.saveData ? 0 : small ? 3 : Infinity));
+      }
+      last = performance.now();
+      request();
+    } else {
+      cancelAnimationFrame(frame);
+      frame = 0;
+      broadcast.setPlaying(false);
+    }
+  };
+
+  const target = options.dragTarget === false ? null : options.dragTarget ?? canvas;
+  const down = (event: PointerEvent) => {
+    if (event.button !== 0 || !shown()) return;
+    if ((event.target as Element).closest("a, button, input, video")) return;
+    drag = { id: event.pointerId, x: event.clientX, y: event.clientY, time: event.timeStamp, moved: false };
+  };
+  const move = (event: PointerEvent) => {
+    if (!drag || event.pointerId !== drag.id) return;
+    const dx = event.clientX - drag.x, dy = event.clientY - drag.y;
+    if (!drag.moved && Math.hypot(dx, dy) < 4) return;
+    if (!drag.moved) canvas.dataset.dragging = "true";
+    drag.moved = true;
+    const seconds = Math.max(0.008, (event.timeStamp - drag.time) / 1000);
+    const yaw = dx * 0.0075, pitch = dy * 0.0075;
+    rotate(yaw, pitch);
+    // The last movement carries on as inertia after the pointer lets go.
+    velocity.yaw = MathUtils.clamp(yaw / seconds, -9, 9);
+    velocity.pitch = MathUtils.clamp(pitch / seconds, -9, 9);
+    drag.x = event.clientX;
+    drag.y = event.clientY;
+    drag.time = event.timeStamp;
+    request();
+  };
+  const up = (event: PointerEvent) => {
+    if (!drag || event.pointerId !== drag.id) return;
+    drag = null;
+    delete canvas.dataset.dragging;
+  };
+  // Let a page still scroll vertically over a canvas that is turned by dragging sideways.
+  const touchAction = canvas.style.touchAction;
+  if (target === canvas && !touchAction) canvas.style.touchAction = "pan-y";
+  target?.addEventListener("pointerdown", down);
+  window.addEventListener("pointermove", move, { passive: true });
+  window.addEventListener("pointerup", up);
+  window.addEventListener("pointercancel", up);
+
+  const resize = () => {
+    const { width, height } = canvas.getBoundingClientRect();
+    if (!width || !height) return;
+    renderer.setSize(width, height, false);
+    camera.aspect = width / height;
+    const { fit = 0.72, lift = 0 } = options.layout?.({ width, height }) ?? {};
+    const size = fit * Math.min(width, height);
+    // The height of the world that the canvas shows at the cube's distance, in cube units.
+    const visible = span * height / size;
+    camera.position.z = visible / (2 * Math.tan(MathUtils.degToRad(camera.fov / 2)));
+    camera.updateProjectionMatrix();
+    group.position.y = lift * visible;
+    sync();
+  };
+  const observer = new ResizeObserver(resize);
+  observer.observe(canvas);
+  // A cube scrolled out of sight costs nothing.
+  const sight = new IntersectionObserver((entries) => {
+    onScreen = entries[entries.length - 1].isIntersecting;
+    sync();
+  });
+  sight.observe(canvas);
+  const lost = (event: Event) => {
+    event.preventDefault();
+    fail(new Error("screen-cube: the WebGL context was lost"));
+  };
+  canvas.addEventListener("webglcontextlost", lost);
+  document.addEventListener("visibilitychange", sync);
+  window.addEventListener("resize", resize);
+  // Follows the visitor's setting while the page is open, unless the caller has decided.
+  const motion = options.reducedMotion === undefined ? matchMedia("(prefers-reduced-motion: reduce)") : null;
+  const motionChanged = () => { input = { ...input, reducedMotion: motion!.matches }; sync(); };
+  motion?.addEventListener("change", motionChanged);
+  resize();
+
+  return {
+    update(next) {
+      input = { ...input, ...next };
+      if (next.reducedMotion !== undefined) motion?.removeEventListener("change", motionChanged);
+      sync();
+    },
+    get state() {
+      return {
+        twists, epoch, playing: broadcast.playing,
+        pose: spin.toArray().slice(0, 4) as ScreenCubeState["pose"],
+      };
+    },
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      cancelAnimationFrame(frame);
+      observer.disconnect();
+      sight.disconnect();
+      canvas.removeEventListener("webglcontextlost", lost);
+      document.removeEventListener("visibilitychange", sync);
+      window.removeEventListener("resize", resize);
+      motion?.removeEventListener("change", motionChanged);
+      target?.removeEventListener("pointerdown", down);
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", up);
+      delete canvas.dataset.dragging;
+      canvas.style.touchAction = touchAction;
+      broadcast.dispose();
+      for (const mesh of [bodies, faces]) {
+        mesh.geometry.dispose();
+        (mesh.material as Material).dispose();
+        mesh.dispose();
+      }
+      renderer.dispose();
+    },
+  };
+}
