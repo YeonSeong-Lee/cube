@@ -8,17 +8,28 @@ Give it images and videos; every one of the 54 screens plays one of them, as in 
 - All videos are drawn into **one** canvas texture; the 54 screens are one `InstancedMesh`, the 27 bodies another.
 - Reduced motion, hidden tabs, off-screen canvases and Save-Data are respected.
 
+## Install
+
 ```sh
 npm install screen-cube three
+```
+
+`three` is a peer dependency (`>=0.170.0 <1`). The package is ESM only and ships its own types.
+
+## Use
+
+```html
+<canvas id="cube" style="width: 100%; height: 70vh"></canvas>
 ```
 
 ```ts
 import { createScreenCube } from "screen-cube";
 
-const cube = createScreenCube(document.querySelector("canvas")!, {
+const cube = createScreenCube(document.querySelector<HTMLCanvasElement>("#cube")!, {
   sources: [
     { title: "One", image: "/one.jpg", video: "/one.mp4" },
     { title: "Two", image: "/two.jpg" },
+    { title: "Three" },
   ],
 });
 
@@ -26,36 +37,127 @@ cube.update({ spread: 0.5 }); // 0 whole … 1 pulled apart
 cube.dispose();               // on unmount
 ```
 
-Give the canvas a size with CSS; the cube fits itself to it. The canvas background is transparent.
-`createScreenCube` throws if WebGL is unavailable; `onError` reports a lost context or a failed frame.
+Give the canvas a size with CSS; the cube fits itself to it and follows later resizes. The canvas background is
+transparent, so whatever is behind it shows through.
 
-## Options
+### Sources
+
+Each source is one channel. A screen tuned to it shows, in order of what is available:
+
+1. a card with the `title` in the accent colour, from the start;
+2. the `image`, once it has loaded, cropped to a square from its middle;
+3. the `video`, from its first frame, cropped the same way.
+
+Any of the three can be left out, and a picture that fails to load leaves the one before it in place. Videos are
+muted, play inline and loop; with `start` set, a video loops back to that second instead of to the beginning.
+Stills are worth giving alongside videos: they are what small screens, Save-Data and reduced motion get.
+
+### In a component
+
+The cube owns nothing outside the canvas it is given except a hidden `div.screen-cube-videos` in `<body>`, which
+holds the video elements. `dispose()` removes that, every listener, and the WebGL resources.
+
+```tsx
+import { useEffect, useRef } from "react";
+import { createScreenCube, type Source } from "screen-cube";
+
+export function Cube({ sources }: { sources: Source[] }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    const cube = createScreenCube(ref.current!, { sources });
+    return () => cube.dispose();
+  }, [sources]);
+  return <canvas ref={ref} aria-hidden="true" style={{ width: "100%", height: "70vh" }} />;
+}
+```
+
+### Driven by scroll
+
+`spread` pulls the cube apart, shrinks it and turns it away; going back returns it to exactly the same pose.
+
+```ts
+const hero = document.querySelector("header")!;
+addEventListener("scroll", () => {
+  const progress = Math.min(1, Math.max(0, scrollY / hero.offsetHeight));
+  cube.update({ spread: progress });
+}, { passive: true });
+```
+
+## API
+
+### `createScreenCube(canvas, options): ScreenCube`
+
+Starts the cube on `canvas` and returns its handle. Throws if `sources` is empty or the browser gives no WebGL.
 
 | option | default | |
 | --- | --- | --- |
-| `sources` | required | `{ title?, image?, video?, start? }[]`, one per channel. `start` is where a video loops back to. |
-| `program` | `defaultProgram` | `(screen, epoch, count) => channel`: what each screen shows, per 5.5 s epoch. |
-| `accent`, `bodyColor` | `#d6fb41`, `#111311` | Glow and card text; the cube's plastic. |
-| `timing` | `{ twist: 0.72, rest: 0.55, epoch: 5.5 }` | Seconds. |
-| `layout` | `fit 0.72, lift 0` | `({width, height}) => { fit?, lift? }`, asked again on every resize. |
-| `dragTarget` | the canvas | An element that turns the cube when dragged, or `false`. |
-| `maxVideos` | all; 3 on small/touch; 0 on Save-Data | |
-| `crossOrigin` | `"anonymous"` | See below. |
-| `resolution` | `256` | Pixels per channel on the sheet. |
-| `reducedMotion` | `prefers-reduced-motion` | A still cube, no videos; dragging still works. |
-| `onError` | | |
+| `sources` | required | `{ title?, image?, video?, start? }[]`, one per channel. |
+| `program` | `defaultProgram` | `(screen, epoch, count) => channel`: what each screen shows, per epoch. See below. |
+| `accent` | `#d6fb41` | Any CSS colour. The cards' text and a light on the cube. |
+| `bodyColor` | `#111311` | The cube's plastic. |
+| `timing` | `{ twist: 0.72, rest: 0.55, epoch: 5.5 }` | Seconds a quarter turn takes, the pause between turns, and how long a line-up lasts. |
+| `layout` | `fit 0.72, lift 0` | `({ width, height }) => { fit?, lift? }`, asked again on every resize. `fit` is the cube's size as a fraction of the canvas's shorter side; `lift` moves it up by that fraction of the height. |
+| `dragTarget` | the canvas | An element whose drag turns the cube, or `false` for none. Drags starting on links, buttons, inputs and videos are left alone. |
+| `maxVideos` | all; 3 on small/touch; 0 on Save-Data | Most videos to play at once. They are requested one after another, 350 ms apart. |
+| `crossOrigin` | `"anonymous"` | `"anonymous"`, `"use-credentials"` or `null`. See [Cross-origin media](#cross-origin-media). |
+| `resolution` | `256` | Pixels on a side for each channel on the sheet; capped so the sheet stays within 4096 px. |
+| `maxPixelRatio` | `1.75` | The most the renderer's pixel ratio may reach. |
+| `reducedMotion` | `prefers-reduced-motion` | A still cube, no videos, steady screens; dragging still works. Left unset, it follows the visitor's setting live. |
+| `onError` | | `(error: Error) => void`. The WebGL context was lost or a frame failed; the cube has stopped. |
 
-`cube.update({ paused, spread, reducedMotion })` changes the rest; `cube.state` reads `{ twists, epoch, playing, pose }`.
+### `ScreenCube`
+
+| member | |
+| --- | --- |
+| `update({ paused?, spread?, reducedMotion? })` | `paused` stops all work until set back; `spread` is 0–1; `reducedMotion` overrides the visitor's setting from then on. |
+| `state` | `{ twists, epoch, playing, pose }`: quarter turns finished, line-ups so far, videos playing now, and the orientation as a quaternion `[x, y, z, w]`. |
+| `dispose()` | Releases the renderer, listeners, textures and videos. The canvas stays in the page. Safe to call twice. |
+
+While a drag is under way the canvas has `data-dragging="true"`, for a cursor:
+
+```css
+canvas { cursor: grab; }
+canvas[data-dragging] { cursor: grabbing; }
+```
 
 ### The programme
 
-A `Screen` has `face` (0–5), `row` and `col` (0–2) for where it sits on the *solved* cube, a fixed `seed` in [0, 1),
-and its `index`. Because a twist carries a screen around with it, a rule written in those terms is shuffled by the
-cube itself. Results are wrapped into range, so any number is safe.
+A program decides which channel each screen shows during each epoch. Its `Screen` has `face` (0–5), `row` and
+`col` (0–2) for where it sits on the *solved* cube, a fixed `seed` in [0, 1), and its `index`. Because a twist
+carries a screen around with it, a rule written in those terms is shuffled by the cube itself. Results are wrapped
+into range, so any number is safe. When an epoch ends, the new line-up ripples across the screens rather than
+cutting all at once.
 
 ```ts
-program: (screen, epoch, count) => Math.floor(screen.seed * count + epoch) % count, // a mosaic
+import type { Program } from "screen-cube";
+
+// The default, `defaultProgram`: each face of the solved cube shows one channel, moved on by one every epoch.
+const faces: Program = (screen, epoch, count) => (screen.face + epoch) % count;
+
+// A mosaic: every screen on its own channel.
+const mosaic: Program = (screen, epoch, count) => Math.floor(screen.seed * count + epoch) % count;
+
+// One channel everywhere, changing every epoch.
+const together: Program = (_screen, epoch) => epoch;
+
+createScreenCube(canvas, { sources, program: mosaic });
 ```
+
+Exported types: `ScreenCube`, `ScreenCubeOptions`, `ScreenCubeInput`, `ScreenCubeState`, `Source`, `Program`,
+`Screen`.
+
+## Behaviour and cost
+
+- **Off screen, nothing runs.** The frame loop stops while the canvas is scrolled out of view, the tab is hidden, or
+  the cube is paused, and the videos pause with it.
+- **Videos load late.** No video is requested until the cube is on screen and moving.
+- **One upload per new frame.** Video frames are copied to the shared sheet only when a new one was presented
+  (`requestVideoFrameCallback` where available).
+- **Reduced motion** renders a single still frame, and again only when something changes, such as a drag.
+- **Touch.** On the default drag target the canvas gets `touch-action: pan-y`, so a page still scrolls vertically
+  over it while a sideways drag turns the cube.
+- **Accessibility.** The cube is decoration and says nothing to assistive technology; mark the canvas
+  `aria-hidden="true"`, or give it `role="img"` and an `aria-label` if it carries meaning.
 
 ### Cross-origin media
 
@@ -66,8 +168,15 @@ headers (`Access-Control-Allow-Origin`), or the browser refuses the upload. Same
 
 ```sh
 pnpm install
-pnpm build && pnpm dev   # demo/ runs against dist/, what would be published
+pnpm build && pnpm dev   # demo/ runs against dist/, what would be published, on 127.0.0.1:5188
 pnpm test
+pnpm typecheck
 ```
 
+The demo takes `?video=/clip.mp4` to put a clip on every other channel.
+
 Tested with three 0.170 and 0.187 in Chrome. Safari/iOS video playback, and other three versions, are untested.
+
+## License
+
+MIT
