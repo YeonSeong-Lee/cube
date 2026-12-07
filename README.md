@@ -70,4 +70,4 @@ pnpm build && pnpm dev   # demo/ runs against dist/, what would be published
 pnpm test
 ```
 
-Tested with three 0.187 in Chrome. Safari/iOS video playback, and other three versions, are untested.
+Tested with three 0.170 and 0.187 in Chrome. Safari/iOS video playback, and other three versions, are untested.
