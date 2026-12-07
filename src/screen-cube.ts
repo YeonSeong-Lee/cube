@@ -162,7 +162,7 @@ export function createScreenCube(canvas: HTMLCanvasElement, options: ScreenCubeO
     spin.premultiply(step.setFromAxisAngle(vertical, yaw))
       .premultiply(step.setFromAxisAngle(horizontal, pitch)).normalize();
   };
-  let drag: { id: number; x: number; y: number; time: number; moved: boolean } | null = null;
+  let drag: { id: number; x: number; y: number; time: number; moved: boolean; scrolls: boolean } | null = null;
   let twist: Twist | null = null, previous: Twist | null = null;
   let twistAmount = 0, rest = 1.6, twists = 0, epoch = 0;
   const pending = new Map<number, { at: number; channel: number }>();
@@ -271,12 +271,20 @@ export function createScreenCube(canvas: HTMLCanvasElement, options: ScreenCubeO
   const down = (event: PointerEvent) => {
     if (event.button !== 0 || !shown()) return;
     if ((event.target as Element).closest("a, button, input, video")) return;
-    drag = { id: event.pointerId, x: event.clientX, y: event.clientY, time: event.timeStamp, moved: false };
+    // Whether a touch here may also scroll the page vertically, which the browser decides for itself.
+    const scrolls = event.pointerType !== "mouse" &&
+      /auto|manipulation|pan-y/.test(getComputedStyle(event.currentTarget as Element).touchAction);
+    drag = { id: event.pointerId, x: event.clientX, y: event.clientY, time: event.timeStamp, moved: false, scrolls };
   };
   const move = (event: PointerEvent) => {
     if (!drag || event.pointerId !== drag.id) return;
     const dx = event.clientX - drag.x, dy = event.clientY - drag.y;
     if (!drag.moved && Math.hypot(dx, dy) < 4) return;
+    // A touch that sets off more down than across is the page scrolling; leave the cube where it is.
+    if (!drag.moved && drag.scrolls && Math.abs(dy) > Math.abs(dx)) {
+      drag = null;
+      return;
+    }
     if (!drag.moved) canvas.dataset.dragging = "true";
     drag.moved = true;
     const seconds = Math.max(0.008, (event.timeStamp - drag.time) / 1000);
