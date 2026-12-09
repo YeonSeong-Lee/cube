@@ -111,21 +111,30 @@ Starts the cube on `canvas` and returns its handle. Throws if `sources` is empty
 | `program` | `defaultProgram` | `(screen, epoch, count) => channel`: what each screen shows, per epoch. See below. |
 | `accent` | `#d6fb41` | Any CSS colour. The cards' text and a light on the cube. |
 | `bodyColor` | `#111311` | The cube's plastic. |
-| `timing` | `{ twist: 0.72, rest: 0.55, epoch: 5.5 }` | Seconds a quarter turn takes, the pause between turns, and how long a line-up lasts. |
+| `twist` | `{ duration: 0.72, rest: 0.55, next: randomTwist }` | The quarter turns: seconds each takes, seconds between them, and `(previous) => Twist` to pick the next. `false` keeps the cube solved, except for turns asked for with `twist()`. |
+| `drift` | `{ speed: 0.2, settle: 1.8 }` | The idle turn: radians a second about the vertical (negative reverses), and how fast a fling eases back to it. `false` holds still. |
+| `drag` | `{ target: canvas, speed: 0.0075, inertia: true }` | The element that takes the drag, radians per pixel, and whether a fling carries on. `false` switches dragging off. Drags starting on links, buttons, inputs and videos are left alone. |
+| `lineup` | `{ every: 5.5, ripple: 1.4 }` | Seconds between line-ups, and the most a screen lags the others when switching (0 cuts at once). `false` keeps every screen on its first channel. |
+| `look` | `defaultLook` | `(screen) => { tint?, mirror?, zoom? }`: each screen's treatment, decided once. `plainLook` leaves every picture as it is. `tint` 0 is none, 1–5 magenta, cyan, lime, orange, blue; `zoom` 1 is the whole square. |
+| `pose` | a corner toward the viewer | The starting orientation, a quaternion `[x, y, z, w]` as in `state.pose`. |
+| `spreadShape` | `{ distance: 2.8, shrink: 0.25, turn: 1.9, dim: 0.35 }` | What `spread: 1` does: how far apart the cubies move (cubie widths), the fraction of size they lose, the radians the cube swings, the fraction of brightness the screens lose. |
 | `layout` | `fit 0.72, lift 0` | `({ width, height }) => { fit?, lift? }`, asked again on every resize. `fit` is the cube's size as a fraction of the canvas's shorter side; `lift` moves it up by that fraction of the height. |
-| `dragTarget` | the canvas | An element whose drag turns the cube, or `false` for none. Drags starting on links, buttons, inputs and videos are left alone. |
 | `maxVideos` | all; 3 on small/touch; 0 on Save-Data | Most videos to play at once. They are requested one after another, 350 ms apart. |
 | `crossOrigin` | `"anonymous"` | `"anonymous"`, `"use-credentials"` or `null`. See [Cross-origin media](#cross-origin-media). |
 | `resolution` | `256` | Pixels on a side for each channel on the sheet; capped so the sheet stays within 4096 px. |
 | `maxPixelRatio` | `1.75` | The most the renderer's pixel ratio may reach. |
 | `reducedMotion` | `prefers-reduced-motion` | A still cube, no videos, steady screens; dragging still works. Left unset, it follows the visitor's setting live. |
 | `onError` | | `(error: Error) => void`. The WebGL context was lost or a frame failed; the cube has stopped. |
+| `onTwist` | | `(twist, count) => void`, after each quarter turn finishes. |
+| `onLineup` | | `(epoch) => void`, when a new line-up starts. |
 
 ### `ScreenCube`
 
 | member | |
 | --- | --- |
-| `update({ paused?, spread?, reducedMotion? })` | `paused` stops all work until set back; `spread` is 0–1; `reducedMotion` overrides the visitor's setting from then on. |
+| `update({ paused?, spread?, reducedMotion?, twisting?, drifting?, draggable? })` | `paused` stops all work until set back; `spread` is 0–1; `reducedMotion` overrides the visitor's setting from then on. `twisting`, `drifting` and `draggable` switch random turns, the idle turn and dragging on and off; the first two start from the `twist` and `drift` options. |
+| `twist(...moves)` | Plays these quarter turns next, in order, ahead of random ones; each is `{ axis: 0 \| 1 \| 2, layer: -1 \| 0 \| 1, turns: 1 \| -1 }`. Invalid ones are dropped. With motion reduced they land at once. |
+| `setPose(pose)` | Turns the whole cube to a quaternion `[x, y, z, w]` and stops any fling. |
 | `state` | `{ twists, epoch, playing, pose }`: quarter turns finished, line-ups so far, videos playing now, and the orientation as a quaternion `[x, y, z, w]`. |
 | `dispose()` | Releases the renderer, listeners, textures and videos. The canvas stays in the page. Safe to call twice. |
 
@@ -159,8 +168,38 @@ const together: Program = (_screen, epoch) => epoch;
 createScreenCube(canvas, { sources, program: mosaic });
 ```
 
-Also exported: `defaultSources`, `defaultProgram`, and the types `ScreenCube`, `ScreenCubeOptions`,
-`ScreenCubeInput`, `ScreenCubeState`, `Source`, `Program`, `Screen`.
+### Controlling the behaviour
+
+Every motion can be tuned, switched off at the start, or switched while running:
+
+```ts
+import { createScreenCube, plainLook } from "screen-cube";
+
+const cube = createScreenCube(canvas, {
+  twist: { duration: 0.4, rest: 1.2 }, // quicker turns, longer pauses
+  drift: false,                        // no idle turn
+  drag: { inertia: false },            // the cube stops when let go
+  lineup: { every: 8, ripple: 0 },     // channels change together every 8 s
+  look: plainLook,                     // no tints, mirrors or zoom
+  onTwist: (twist, count) => console.log(count, twist),
+});
+
+cube.update({ twisting: false });      // stop the random turns, e.g. while a menu is open
+cube.twist({ axis: 1, layer: 1, turns: 1 }, { axis: 1, layer: 1, turns: -1 }); // a scripted move and back
+cube.setPose([0, 0, 0, 1]);            // face on
+```
+
+A scripted sequence can also replace the random one entirely:
+
+```ts
+const moves = [{ axis: 0, layer: 1, turns: 1 }, { axis: 1, layer: -1, turns: -1 }] as const;
+let n = 0;
+createScreenCube(canvas, { twist: { next: () => moves[n++ % moves.length] } });
+```
+
+Also exported: `defaultSources`, `defaultProgram`, `defaultLook`, `plainLook`, `randomTwist`, and the types
+`ScreenCube`, `ScreenCubeOptions`, `ScreenCubeInput`, `ScreenCubeState`, `Source`, `Program`, `Screen`, `Twist`,
+`Axis`, `Look`, `LookFor`.
 
 ## Behaviour and cost
 

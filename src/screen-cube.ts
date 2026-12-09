@@ -6,6 +6,7 @@ import {
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 import { createBroadcast, defaultProgram, defaultSources, wrapChannel, type Program, type Source } from "./broadcast";
 import { createCube, nextTwist, poseDuring, settle, type Twist } from "./cube-state";
+import { defaultLook, lookValues, type LookFor } from "./look";
 import { fragmentShader, vertexShader } from "./shaders";
 
 export interface ScreenCubeOptions {
@@ -17,16 +18,46 @@ export interface ScreenCubeOptions {
   accent?: string;
   /** The cube's own plastic. Default `#111311`. */
   bodyColor?: string;
-  /** Seconds a quarter turn takes, how long the cube rests between turns, and how long a line-up lasts. */
-  timing?: { twist?: number; rest?: number; epoch?: number };
+  /**
+   * The quarter turns. `duration` is the seconds one takes (default 0.72), `rest` the seconds between
+   * them (default 0.55), and `next` picks each one (default `randomTwist`). `false` leaves the cube
+   * solved unless {@link ScreenCube.twist} asks for a turn.
+   */
+  twist?: false | { duration?: number; rest?: number; next?: (previous: Twist | null) => Twist };
+  /**
+   * The slow turn of the whole cube while nobody drags it. `speed` is radians a second about the
+   * vertical, negative to go the other way (default 0.2); `settle` is how quickly a fling eases back to
+   * it, per second (default 1.8). `false` holds the cube still once a fling has died down.
+   */
+  drift?: false | { speed?: number; settle?: number };
+  /**
+   * Turning the cube by hand. `target` is the element that takes the drag (default the canvas), `speed`
+   * radians per pixel dragged (default 0.0075), and `inertia` whether a fling carries on after letting
+   * go (default true). `false` switches dragging off.
+   */
+  drag?: false | { target?: HTMLElement; speed?: number; inertia?: boolean };
+  /**
+   * When the screens change channel. `every` is the seconds between line-ups (default 5.5); `ripple`
+   * the most seconds a screen may lag behind the others when it switches (default 1.4, 0 for a hard
+   * cut). `false` keeps every screen on its first channel.
+   */
+  lineup?: false | { every?: number; ripple?: number };
+  /** Each screen's tint, mirroring and zoom. Default {@link defaultLook}; `plainLook` leaves every picture as it is. */
+  look?: LookFor;
+  /** The orientation to start in, as a quaternion `[x, y, z, w]` like {@link ScreenCubeState.pose}. Default a corner toward the viewer. */
+  pose?: readonly [number, number, number, number];
+  /**
+   * What `spread` does at 1. `distance` is how far the cubies move apart, in cubie widths (default
+   * 2.8); `shrink` the fraction they lose of their size (0.25); `turn` the radians the cube swings
+   * about the vertical (1.9); `dim` the fraction of brightness the screens lose (0.35).
+   */
+  spreadShape?: { distance?: number; shrink?: number; turn?: number; dim?: number };
   /**
    * Where the cube sits in the canvas, asked again whenever the canvas is resized. `fit` is the cube's
    * size as a fraction of the canvas's shorter side (default 0.72); `lift` moves it up by that fraction
    * of the canvas's height (negative moves it down, default 0).
    */
   layout?: (size: { width: number; height: number }) => { fit?: number; lift?: number };
-  /** Where a drag turns the cube. The canvas by default; `false` switches dragging off. */
-  dragTarget?: HTMLElement | false;
   /** Most videos to play at once. Default: all of them, 3 on a small or touch screen, none on Save-Data. */
   maxVideos?: number;
   /** Needed for media from another origin, which must also send CORS headers. Default `"anonymous"`. */
@@ -39,6 +70,10 @@ export interface ScreenCubeOptions {
   reducedMotion?: boolean;
   /** WebGL was lost or a frame could not be drawn. The cube stops; this is where to show something else. */
   onError?: (error: Error) => void;
+  /** A quarter turn has finished. `count` is how many have, this one included. */
+  onTwist?: (twist: Twist, count: number) => void;
+  /** A new line-up has started; `epoch` counts them from 0, the one the cube starts on. */
+  onLineup?: (epoch: number) => void;
 }
 
 /** What can change while the cube is on the page. */
@@ -49,6 +84,12 @@ export interface ScreenCubeInput {
   spread: number;
   /** A still cube, no videos, and the screens fully lit. Dragging still works. */
   reducedMotion: boolean;
+  /** Random quarter turns. Turns asked for with {@link ScreenCube.twist} play either way. */
+  twisting: boolean;
+  /** The idle turn of the whole cube. */
+  drifting: boolean;
+  /** Whether a drag turns the cube. Has no effect when the `drag` option is `false`. */
+  draggable: boolean;
 }
 
 export interface ScreenCubeState {
@@ -65,21 +106,49 @@ export interface ScreenCubeState {
 export interface ScreenCube {
   update(input: Partial<ScreenCubeInput>): void;
   readonly state: ScreenCubeState;
+  /**
+   * Plays these quarter turns next, in order, ahead of any random ones. With motion reduced they
+   * happen at once, without animation.
+   */
+  twist(...moves: Twist[]): void;
+  /** Turns the whole cube to `pose`, a quaternion `[x, y, z, w]`, and stops any fling. */
+  setPose(pose: readonly [number, number, number, number]): void;
   /** Releases the renderer, listeners, textures and videos. The canvas is left in the page. */
   dispose(): void;
 }
 
 // The cube's corner-to-corner span; the camera is set back until this fits the canvas.
 const span = 3 * Math.sqrt(3);
+const isTwist = (move: Twist) =>
+  [0, 1, 2].includes(move?.axis) && [-1, 0, 1].includes(move.layer) && (move.turns === 1 || move.turns === -1);
 const ease = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
 
 /** Starts a cube drawing on `canvas`. Throws if the browser can give it no WebGL. */
 export function createScreenCube(canvas: HTMLCanvasElement, options: ScreenCubeOptions = {}): ScreenCube {
-  const { sources = defaultSources, program = defaultProgram, accent = "#d6fb41", bodyColor = "#111311" } = options;
+  const {
+    sources = defaultSources, program = defaultProgram, accent = "#d6fb41", bodyColor = "#111311",
+    look: lookFor = defaultLook,
+  } = options;
   if (!sources.length) throw new Error("screen-cube: `sources` needs at least one channel");
-  const twistSeconds = options.timing?.twist ?? 0.72;
-  const restSeconds = options.timing?.rest ?? 0.55;
-  const epochSeconds = options.timing?.epoch ?? 5.5;
+  const positive = (value: number | undefined, fallback: number) =>
+    value !== undefined && Number.isFinite(value) && value > 0 ? value : fallback;
+  const finite = (value: number | undefined, fallback: number) =>
+    value !== undefined && Number.isFinite(value) ? value : fallback;
+  const twistOptions = options.twist || {};
+  const twistSeconds = positive(twistOptions.duration, 0.72);
+  const restSeconds = Math.max(0, finite(twistOptions.rest, 0.55));
+  const pickTwist = twistOptions.next ?? ((previous: Twist | null) => nextTwist(previous));
+  const driftOptions = options.drift || {};
+  const driftSpeed = finite(driftOptions.speed, 0.2);
+  const settleRate = Math.max(0, finite(driftOptions.settle, 1.8));
+  const dragOptions = options.drag || {};
+  const dragSpeed = finite(dragOptions.speed, 0.0075);
+  const inertia = dragOptions.inertia ?? true;
+  const epochSeconds = options.lineup === false ? Infinity : positive(options.lineup?.every, 5.5);
+  const ripple = Math.max(0, finite(options.lineup ? options.lineup.ripple : undefined, 1.4));
+  const shape = options.spreadShape ?? {};
+  const spreadDistance = finite(shape.distance, 2.8), spreadShrink = finite(shape.shrink, 0.25);
+  const spreadTurn = finite(shape.turn, 1.9), spreadDim = finite(shape.dim, 0.35);
   const count = sources.length;
   const channelFor: Program = (screen, epoch, total) => wrapChannel(program(screen, epoch, total), total);
 
@@ -87,6 +156,9 @@ export function createScreenCube(canvas: HTMLCanvasElement, options: ScreenCubeO
     paused: false,
     spread: 0,
     reducedMotion: options.reducedMotion ?? matchMedia("(prefers-reduced-motion: reduce)").matches,
+    twisting: options.twist !== false,
+    drifting: options.drift !== false,
+    draggable: true,
   };
   let disposed = false, frame = 0, last = 0, clock = 0, onScreen = true;
 
@@ -127,17 +199,9 @@ export function createScreenCube(canvas: HTMLCanvasElement, options: ScreenCubeO
   const channel = new InstancedBufferAttribute(new Float32Array(screens.length), 1);
   const switched = new InstancedBufferAttribute(new Float32Array(screens.length).fill(-10), 1);
   const look = new InstancedBufferAttribute(new Float32Array(screens.length * 4), 4);
-  const pick = (seed: number, salt: number) => (seed * salt) % 1;
   for (const screen of screens) {
     channel.setX(screen.index, channelFor(screen, 0, count));
-    // Most screens show the recording as it is; the rest are tinted, mirrored or pushed in.
-    look.setXYZW(
-      screen.index,
-      pick(screen.seed, 7.31) < 0.6 ? 0 : 1 + Math.floor(pick(screen.seed, 53.7) * 5),
-      Number(pick(screen.seed, 17.9) < 0.22),
-      1 + pick(screen.seed, 29.3) ** 2 * 0.9,
-      screen.seed,
-    );
+    look.setXYZW(screen.index, ...lookValues(lookFor(screen)), screen.seed);
   }
   geometry.setAttribute("aChannel", channel);
   geometry.setAttribute("aSwitch", switched);
@@ -154,10 +218,15 @@ export function createScreenCube(canvas: HTMLCanvasElement, options: ScreenCubeO
 
   // A corner faces the viewer, as on a cube held up to be looked at.
   const spin = new Quaternion().setFromEuler(new Euler(0.56, -0.74, 0.2));
+  const turnTo = (pose: readonly number[]) => {
+    const next = new Quaternion(pose[0], pose[1], pose[2], pose[3]);
+    if (pose.length >= 4 && pose.every(Number.isFinite) && next.lengthSq() > 0) spin.copy(next.normalize());
+  };
+  if (options.pose) turnTo(options.pose);
   const vertical = new Vector3(0, 1, 0), horizontal = new Vector3(1, 0, 0);
   const step = new Quaternion();
-  const drift = 0.2;
-  const velocity = { yaw: drift, pitch: 0 };
+  const drift = () => (input.drifting ? driftSpeed : 0);
+  const velocity = { yaw: drift(), pitch: 0 };
   const rotate = (yaw: number, pitch: number) => {
     spin.premultiply(step.setFromAxisAngle(vertical, yaw))
       .premultiply(step.setFromAxisAngle(horizontal, pitch)).normalize();
@@ -165,6 +234,13 @@ export function createScreenCube(canvas: HTMLCanvasElement, options: ScreenCubeO
   let drag: { id: number; x: number; y: number; time: number; moved: boolean; scrolls: boolean } | null = null;
   let twist: Twist | null = null, previous: Twist | null = null;
   let twistAmount = 0, rest = 1.6, twists = 0, epoch = 0;
+  const queue: Twist[] = [];
+  const finish = (done: Twist) => {
+    settle(cubies, done);
+    previous = done;
+    twists++;
+    options.onTwist?.(done, twists);
+  };
   const pending = new Map<number, { at: number; channel: number }>();
   const position = new Vector3(), quaternion = new Quaternion(), scale = new Vector3();
   const matrix = new Matrix4(), placed = cubies.map(() => new Matrix4());
@@ -181,30 +257,37 @@ export function createScreenCube(canvas: HTMLCanvasElement, options: ScreenCubeO
       if (twist) {
         twistAmount += dt / twistSeconds;
         if (twistAmount >= 1) {
-          settle(cubies, twist);
-          previous = twist;
+          const done = twist;
           twist = null;
           rest = restSeconds;
-          twists++;
+          finish(done);
         }
-      } else if ((rest -= dt) <= 0) {
-        twist = nextTwist(previous);
+      } else if (queue.length) {
+        // Asked-for turns follow one another without the rest that random ones take.
+        twist = queue.shift()!;
         twistAmount = 0;
+      } else if (input.twisting && (rest -= dt) <= 0) {
+        const next = pickTwist(previous);
+        if (isTwist(next)) {
+          twist = next;
+          twistAmount = 0;
+        } else rest = restSeconds;
       }
       if (!drag) {
-        const settleRate = 1 - Math.exp(-dt * 1.8);
-        velocity.yaw += (drift - velocity.yaw) * settleRate;
-        velocity.pitch += (0 - velocity.pitch) * settleRate;
+        const pull = 1 - Math.exp(-dt * settleRate);
+        velocity.yaw += (drift() - velocity.yaw) * pull;
+        velocity.pitch += (0 - velocity.pitch) * pull;
         rotate(velocity.yaw * dt, velocity.pitch * dt);
       }
       const current = Math.floor(clock / epochSeconds);
       if (current !== epoch) {
         epoch = current;
+        options.onLineup?.(epoch);
         // A new line-up ripples across the screens instead of cutting everywhere at once.
         for (const screen of screens) {
           const next = channelFor(screen, epoch, count);
           if (next !== channel.getX(screen.index))
-            pending.set(screen.index, { at: clock + screen.seed * 1.4, channel: next });
+            pending.set(screen.index, { at: clock + screen.seed * ripple, channel: next });
         }
       }
       for (const [index, change] of pending) {
@@ -217,10 +300,10 @@ export function createScreenCube(canvas: HTMLCanvasElement, options: ScreenCubeO
     }
     // With motion reduced the screens hold one steady picture: fully warmed up, no flicker.
     uniforms.uTime.value = moving ? clock : 100;
-    uniforms.uLevel.value = 1 - 0.35 * input.spread;
+    uniforms.uLevel.value = 1 - spreadDim * input.spread;
     const amount = twist ? ease(Math.min(1, twistAmount)) : 0;
-    const spread = 1 + 2.8 * input.spread * input.spread;
-    scale.setScalar(1 - 0.25 * input.spread);
+    const spread = 1 + spreadDistance * input.spread * input.spread;
+    scale.setScalar(1 - spreadShrink * input.spread);
     for (const [index, cubie] of cubies.entries()) {
       poseDuring(cubie, twist, amount, position, quaternion);
       placed[index].compose(position.multiplyScalar(spread), quaternion, scale);
@@ -230,7 +313,7 @@ export function createScreenCube(canvas: HTMLCanvasElement, options: ScreenCubeO
       faces.setMatrixAt(screen.index, matrix.multiplyMatrices(placed[screen.cubie], screen.local));
     bodies.instanceMatrix.needsUpdate = faces.instanceMatrix.needsUpdate = true;
     // Spreading turns the cube as it goes; spreading back returns exactly the same pose.
-    group.quaternion.setFromAxisAngle(vertical, input.spread * 1.9).multiply(spin);
+    group.quaternion.setFromAxisAngle(vertical, input.spread * spreadTurn).multiply(spin);
     broadcast.setPlaying(moving);
     broadcast.update();
     try {
@@ -267,9 +350,9 @@ export function createScreenCube(canvas: HTMLCanvasElement, options: ScreenCubeO
     }
   };
 
-  const target = options.dragTarget === false ? null : options.dragTarget ?? canvas;
+  const target = options.drag === false ? null : dragOptions.target ?? canvas;
   const down = (event: PointerEvent) => {
-    if (event.button !== 0 || !shown()) return;
+    if (event.button !== 0 || !shown() || !input.draggable) return;
     if ((event.target as Element).closest("a, button, input, video")) return;
     // Whether a touch here may also scroll the page vertically, which the browser decides for itself.
     const scrolls = event.pointerType !== "mouse" &&
@@ -288,7 +371,7 @@ export function createScreenCube(canvas: HTMLCanvasElement, options: ScreenCubeO
     if (!drag.moved) canvas.dataset.dragging = "true";
     drag.moved = true;
     const seconds = Math.max(0.008, (event.timeStamp - drag.time) / 1000);
-    const yaw = dx * 0.0075, pitch = dy * 0.0075;
+    const yaw = dx * dragSpeed, pitch = dy * dragSpeed;
     rotate(yaw, pitch);
     // The last movement carries on as inertia after the pointer lets go.
     velocity.yaw = MathUtils.clamp(yaw / seconds, -9, 9);
@@ -300,6 +383,7 @@ export function createScreenCube(canvas: HTMLCanvasElement, options: ScreenCubeO
   };
   const up = (event: PointerEvent) => {
     if (!drag || event.pointerId !== drag.id) return;
+    if (drag.moved && !inertia) velocity.yaw = velocity.pitch = 0;
     drag = null;
     delete canvas.dataset.dragging;
   };
@@ -350,7 +434,32 @@ export function createScreenCube(canvas: HTMLCanvasElement, options: ScreenCubeO
     update(next) {
       input = { ...input, ...next };
       if (next.reducedMotion !== undefined) motion?.removeEventListener("change", motionChanged);
+      if (next.draggable === false && drag) {
+        drag = null;
+        delete canvas.dataset.dragging;
+      }
       sync();
+    },
+    twist(...asked) {
+      if (disposed) return;
+      const moves = asked.filter(isTwist);
+      if (!input.reducedMotion) {
+        queue.push(...moves);
+        request();
+        return;
+      }
+      // Nothing animates with motion reduced, so the turns land straight away, after any in progress.
+      if (twist) {
+        finish(twist);
+        twist = null;
+      }
+      for (const move of [...queue.splice(0), ...moves]) finish(move);
+      request();
+    },
+    setPose(pose) {
+      turnTo(pose);
+      velocity.yaw = velocity.pitch = 0;
+      request();
     },
     get state() {
       return {
