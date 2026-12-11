@@ -124,7 +124,7 @@ Starts the cube on `canvas` and returns its handle. Throws if `sources` is empty
 | `resolution` | `256` | Pixels on a side for each channel on the sheet; capped so the sheet stays within 4096 px. |
 | `maxPixelRatio` | `1.75` | The most the renderer's pixel ratio may reach. |
 | `reducedMotion` | `prefers-reduced-motion` | A still cube, no videos, steady screens; dragging still works. Left unset, it follows the visitor's setting live. |
-| `onError` | | `(error: Error) => void`. The WebGL context was lost or a frame failed; the cube has stopped. |
+| `onError` | | `(error: Error) => void`, called once. The WebGL context was lost or a frame failed; the cube has stopped for good, and nothing but a new cube draws again. |
 | `onTwist` | | `(twist, count) => void`, after each quarter turn finishes. |
 | `onLineup` | | `(epoch) => void`, when a new line-up starts. |
 
