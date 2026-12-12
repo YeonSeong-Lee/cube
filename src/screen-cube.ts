@@ -1,12 +1,14 @@
+import { Quaternion } from "three";
 import { createBroadcast } from "./broadcast";
-import { createCube, type Twist } from "./cube-state";
+import { stepCube, type CubeEffect, type CubeEvent, type CubeRules, type CubeState } from "./cube-machine";
+import { createCube, settle, type Twist } from "./cube-state";
 import { attachDrag } from "./drag";
-import { isShown, startLifecycle, transition, type Conditions, type LifecycleEvent } from "./lifecycle";
-import { createLineup } from "./lineup";
+import { isShown, startLifecycle, type Conditions } from "./lifecycle";
+import { startLineup } from "./lineup";
 import { resolveOptions, type Pose, type ScreenCubeOptions } from "./options";
-import { createOrbit } from "./orbit";
+import { startOrbit } from "./orbit";
 import { createStage } from "./stage";
-import { createTwister } from "./twister";
+import { currentOf, progressOf, startTwist } from "./twister";
 
 export type { ScreenCubeOptions } from "./options";
 
@@ -54,79 +56,82 @@ export interface ScreenCube {
 /**
  * Starts a cube drawing on `canvas`. Throws if `sources` is empty or the browser can give it no WebGL.
  *
- * This puts the parts together and decides when they run: {@link createTwister} turns the slices,
- * {@link createOrbit} the whole cube, {@link createLineup} picks channels, {@link attachDrag} reads the
- * pointer, the broadcast fills the sheet, and {@link createStage} draws. When anything runs at all is
- * the lifecycle's to say; see {@link transition}.
+ * The five machines and how they move together are {@link stepCube}'s, a pure function over the
+ * product of their states. This keeps that state, feeds it the page's events, and does what it asks:
+ * the broadcast fills the sheet, and {@link createStage} draws.
  */
 export function createScreenCube(canvas: HTMLCanvasElement, options: ScreenCubeOptions = {}): ScreenCube {
   const settings = resolveOptions(options);
   const motion = matchMedia("(prefers-reduced-motion: reduce)");
   // Follows the visitor's setting while the page is open, until the caller decides.
   let followMotion = settings.reducedMotion === undefined;
-  let life = startLifecycle({
-    paused: false,
-    onScreen: true,
-    hidden: document.hidden,
-    reducedMotion: settings.reducedMotion ?? motion.matches,
-  });
-  let controls = { spread: 0, twisting: settings.twist.enabled, drifting: settings.drift.enabled, draggable: true };
-  let frame = 0, last = 0, clock = 0, tuned = false;
-
   const { cubies, screens } = createCube();
-  const twister = createTwister(cubies, { ...settings.twist, onTwist: settings.onTwist });
-  const orbit = createOrbit({ ...settings.drift, pose: settings.pose, drifting: controls.drifting });
-  const lineup = createLineup(screens, {
-    ...settings.lineup, program: settings.program, count: settings.sources.length, onLineup: settings.onLineup,
-  });
+  const rules: CubeRules = {
+    drag: settings.drag ? { speed: settings.drag.speed, inertia: settings.drag.inertia } : false,
+    twist: settings.twist,
+    orbit: settings.drift,
+    lineup: { ...settings.lineup, screens, program: settings.program, count: settings.sources.length },
+  };
+  let cube: CubeState = {
+    life: startLifecycle({
+      paused: false,
+      onScreen: true,
+      hidden: document.hidden,
+      reducedMotion: settings.reducedMotion ?? motion.matches,
+    }),
+    drag: { kind: "idle" },
+    twist: startTwist(),
+    orbit: startOrbit({ ...settings.drift, drifting: settings.drift.enabled, pose: settings.pose }),
+    lineup: startLineup(rules.lineup),
+    controls: { spread: 0, twisting: settings.twist.enabled, drifting: settings.drift.enabled, draggable: true },
+    clock: 0,
+  };
+  let frame = 0, last = 0, twists = 0, tuned = false;
+  // The stage holds on to these, so they are kept in step with the state rather than made anew.
+  const channels = [...cube.lineup.channels];
+  const pose = new Quaternion(...cube.orbit.pose);
+
   const request = () => {
-    if (isShown(life.mode) && !frame) frame = requestAnimationFrame(render);
+    if (isShown(cube.life.mode) && !frame) frame = requestAnimationFrame(render);
   };
   const broadcast = createBroadcast(settings.sources, {
     resolution: settings.resolution, crossOrigin: settings.crossOrigin, accent: settings.accent, changed: request,
   });
   const stage = createStage(canvas, {
-    cubies, screens, sheet: broadcast.texture, grid: broadcast.grid, channels: lineup.channels,
+    cubies, screens, sheet: broadcast.texture, grid: broadcast.grid, channels,
     look: settings.look, accent: settings.accent, bodyColor: settings.bodyColor,
     maxPixelRatio: settings.maxPixelRatio, spread: settings.spread,
   });
-  const drag = settings.drag && attachDrag({
-    ...settings.drag, target: settings.drag.target ?? canvas, canvas, orbit,
-    allowed: () => isShown(life.mode) && controls.draggable,
-    moved: request,
-  });
 
-  const render = (now: number) => {
-    frame = 0;
-    if (!isShown(life.mode)) return;
-    const dt = Math.min(0.05, Math.max(0, (now - last) / 1000));
-    last = now;
-    const moving = life.mode === "running";
-    if (moving) {
-      clock += dt;
-      twister.step(dt, controls.twisting);
-      if (!drag?.active) orbit.step(dt, controls.drifting);
-      for (const { index, channel } of lineup.step(clock)) stage.switchChannel(index, channel, clock);
-    }
-    broadcast.update();
-    try {
-      stage.draw({
-        twist: twister.current, progress: twister.progress, pose: orbit.quaternion, spread: controls.spread,
-        // With motion reduced the screens hold one steady picture: fully warmed up, no flicker.
-        time: moving ? clock : 100,
-      });
-    } catch (error) {
-      fail(error);
-      return;
-    }
-    if (moving) frame = requestAnimationFrame(render);
+  // What each effect does out here.
+  const perform: { [T in CubeEffect["type"]]: (effect: Extract<CubeEffect, { type: T }>) => void } = {
+    land: ({ twist }) => {
+      settle(cubies, twist);
+      twists++;
+      settings.onTwist?.(twist, twists);
+    },
+    lineup: ({ epoch }) => settings.onLineup?.(epoch),
+    switch: ({ index, channel }) => {
+      channels[index] = channel;
+      stage.switchChannel(index, channel, cube.clock);
+    },
+    begin: () => { canvas.dataset.dragging = "true"; },
   };
 
-  /** Moves the lifecycle on, and does what entering the new mode asks for. */
-  const dispatch = (event: LifecycleEvent) => {
-    const before = life.mode;
-    life = transition(life, event);
-    const mode = life.mode;
+  /** Moves the cube on by `event`, does what it asks, and what a new lifecycle mode calls for. */
+  const send = (event: CubeEvent) => {
+    const before = cube.life.mode;
+    const result = stepCube(cube, event, rules);
+    cube = result.state;
+    pose.set(...cube.orbit.pose);
+    for (const effect of result.effects) (perform[effect.type] as (effect: CubeEffect) => void)(effect);
+    if (cube.drag.kind !== "dragging") delete canvas.dataset.dragging;
+    if (event.type === "change" || event.type === "fail" || event.type === "dispose") entered(before);
+    else if (event.type !== "frame") request();
+  };
+
+  const entered = (before: CubeState["life"]["mode"]) => {
+    const mode = cube.life.mode;
     if (!isShown(mode)) {
       cancelAnimationFrame(frame);
       frame = 0;
@@ -145,12 +150,37 @@ export function createScreenCube(canvas: HTMLCanvasElement, options: ScreenCubeO
     if (before !== mode) last = performance.now();
     request();
   };
-  const change = (conditions: Partial<Conditions>) => dispatch({ type: "change", conditions });
+
+  const render = (now: number) => {
+    frame = 0;
+    if (!isShown(cube.life.mode)) return;
+    const dt = Math.min(0.05, Math.max(0, (now - last) / 1000));
+    last = now;
+    const moving = cube.life.mode === "running";
+    if (moving) send({ type: "frame", dt });
+    broadcast.update();
+    try {
+      stage.draw({
+        twist: currentOf(cube.twist), progress: progressOf(cube.twist), pose, spread: cube.controls.spread,
+        // With motion reduced the screens hold one steady picture: fully warmed up, no flicker.
+        time: moving ? cube.clock : 100,
+      });
+    } catch (error) {
+      fail(error);
+      return;
+    }
+    if (moving) frame = requestAnimationFrame(render);
+  };
+
+  const change = (conditions: Partial<Conditions>) => send({ type: "change", conditions });
   const fail = (error: unknown) => {
-    if (life.mode === "failed" || life.mode === "disposed") return;
-    dispatch({ type: "fail" });
+    if (cube.life.mode === "failed" || cube.life.mode === "disposed") return;
+    send({ type: "fail" });
     settings.onError?.(error instanceof Error ? error : new Error(String(error)));
   };
+  const drag = settings.drag && attachDrag({
+    target: settings.drag.target ?? canvas, canvas, send: (pointer) => send({ type: "pointer", pointer }),
+  });
 
   const resize = () => {
     if (stage.resize(settings.layout)) change({});
@@ -177,8 +207,7 @@ export function createScreenCube(canvas: HTMLCanvasElement, options: ScreenCubeO
 
   return {
     update({ paused, reducedMotion, ...rest }) {
-      controls = { ...controls, ...rest };
-      if (rest.draggable === false) drag?.cancel();
+      if (Object.keys(rest).length) send({ type: "controls", controls: rest });
       if (reducedMotion !== undefined) followMotion = false;
       const conditions: Partial<Conditions> = {};
       if (paused !== undefined) conditions.paused = paused;
@@ -186,22 +215,17 @@ export function createScreenCube(canvas: HTMLCanvasElement, options: ScreenCubeO
       change(conditions);
     },
     twist(...moves) {
-      if (life.mode === "failed" || life.mode === "disposed") return;
-      // Nothing animates with motion reduced, so the turns land straight away, after any in progress.
-      if (life.conditions.reducedMotion) twister.flush(moves);
-      else twister.enqueue(moves);
-      request();
+      send({ type: "twist", moves });
     },
     setPose(pose) {
-      orbit.setPose(pose);
-      request();
+      send({ type: "pose", pose });
     },
     get state() {
-      return { twists: twister.count, epoch: lineup.epoch, playing: broadcast.playing, pose: orbit.pose };
+      return { twists, epoch: cube.lineup.epoch, playing: broadcast.playing, pose: [...cube.orbit.pose] as ScreenCubeState["pose"] };
     },
     dispose() {
-      if (life.mode === "disposed") return;
-      dispatch({ type: "dispose" });
+      if (cube.life.mode === "disposed") return;
+      send({ type: "dispose" });
       observer.disconnect();
       sight.disconnect();
       canvas.removeEventListener("webglcontextlost", lost);

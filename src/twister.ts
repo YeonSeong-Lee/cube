@@ -1,4 +1,4 @@
-import { settle, type Cubie, type Twist } from "./cube-state";
+import type { Twist } from "./cube-state";
 import { machine, to, type Step } from "./machine";
 
 /** Whether `move` is a quarter turn that exists, whatever a caller or a `next` function handed over. */
@@ -87,45 +87,10 @@ export const stepTwist: (state: TwistState, event: TwistEvent, rules: TwistRules
     },
   });
 
-export interface TwisterOptions extends TwistRules {
-  /** Seconds before the first random turn, so the screens can warm up first. Default 1.6. */
-  delay?: number;
-  onTwist?: (twist: Twist, count: number) => void;
-}
+/** The turn under way in `state`, if any. */
+export const currentOf = (state: TwistState) => (state.kind === "turning" ? state.twist : null);
+/** How far through the turn under way the slice has turned, eased, 0–1. */
+export const progressOf = (state: TwistState) => (state.kind === "turning" ? ease(Math.min(1, state.amount)) : 0);
 
-/**
- * Owns the quarter turns: keeps the {@link TwistState}, runs events through {@link stepTwist},
- * and settles the cubies into each turn that lands.
- */
-export function createTwister(cubies: Cubie[], options: TwisterOptions) {
-  let state: TwistState = { kind: "resting", wait: options.delay ?? 1.6, queue: [], previous: null };
-  let count = 0;
-
-  const send = (event: TwistEvent) => {
-    const result = stepTwist(state, event, options);
-    state = result.state;
-    for (const { twist } of result.effects) {
-      settle(cubies, twist);
-      count++;
-      options.onTwist?.(twist, count);
-    }
-  };
-
-  return {
-    /** The turn under way, if any. */
-    get current() { return state.kind === "turning" ? state.twist : null; },
-    /** How far through `current` the slice has turned, eased, 0–1. */
-    get progress() { return state.kind === "turning" ? ease(Math.min(1, state.amount)) : 0; },
-    /** Quarter turns finished so far. */
-    get count() { return count; },
-    get state() { return state; },
-    /** Moves `dt` seconds on. `random` says whether a random turn may start. */
-    step(dt: number, random: boolean) { send({ type: "tick", dt, random }); },
-    /** Plays these turns next, in order; any that do not exist are dropped. */
-    enqueue(moves: readonly Twist[]) { send({ type: "enqueue", moves }); },
-    /** Lands the turn under way, everything queued, and then `moves`, all at once. */
-    flush(moves: readonly Twist[] = []) { send({ type: "flush", moves }); },
-  };
-}
-
-export type Twister = ReturnType<typeof createTwister>;
+/** Resting for `delay` seconds before the first random turn, so the screens can warm up first. */
+export const startTwist = (delay = 1.6): TwistState => ({ kind: "resting", wait: delay, queue: [], previous: null });

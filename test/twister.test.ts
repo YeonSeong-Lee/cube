@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Twist } from "../src/cube-state";
-import { stepTwist, type TwistEvent, type TwistRules, type TwistState } from "../src/twister";
+import { isTwist, progressOf, startTwist, stepTwist, type TwistEvent, type TwistRules, type TwistState } from "../src/twister";
 
 const up: Twist = { axis: 1, layer: 1, turns: 1 };
 const right: Twist = { axis: 0, layer: 1, turns: -1 };
@@ -43,5 +43,29 @@ describe("stepTwist", () => {
   it("rests again when `next` hands back something that is not a turn", () => {
     const broken = { ...rules, next: () => null as unknown as Twist };
     expect(stepTwist(resting(0), tick(0.1), broken).state).toEqual(resting(0.25));
+  });
+
+  it("turns at the pace it was given, and plays asked-for turns in order without random ones", () => {
+    const landed = (state: TwistState, random: boolean, seconds: number) => {
+      const seen: Twist[] = [];
+      for (let t = 0; t < seconds; t += 1 / 60) {
+        const step = stepTwist(state, tick(1 / 60, random), rules);
+        state = step.state;
+        seen.push(...step.effects.map((effect) => effect.twist));
+      }
+      return seen;
+    };
+    // Each turn is 0.5 s and each rest 0.25 s: four in three seconds.
+    expect(landed(startTwist(0), true, 3)).toHaveLength(4);
+    const asked = stepTwist(startTwist(0), { type: "enqueue", moves: [right, { axis: 4 } as unknown as Twist, front] }, rules);
+    expect(landed(asked.state, false, 3)).toEqual([right, front]);
+  });
+
+  it("tells a real quarter turn from anything else, and eases the progress of one", () => {
+    expect(isTwist(up)).toBe(true);
+    expect(isTwist({ axis: 1, layer: 2, turns: 1 } as unknown as Twist)).toBe(false);
+    expect(progressOf(resting())).toBe(0);
+    expect(progressOf({ kind: "turning", twist: up, amount: 0.5, queue: [], previous: null })).toBeCloseTo(0.5);
+    expect(progressOf({ kind: "turning", twist: up, amount: 0.25, queue: [], previous: null })).toBeLessThan(0.25);
   });
 });

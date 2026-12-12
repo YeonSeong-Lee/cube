@@ -123,37 +123,10 @@ export interface OrbitOptions extends OrbitRules {
   drifting: boolean;
 }
 
-/** Owns the whole cube's orientation and how fast it is turning, kept as an {@link OrbitState}. */
-export function createOrbit(options: OrbitOptions) {
+/** Turning at the idle speed or at rest, facing `pose` if it is usable and a corner toward the viewer if not. */
+export function startOrbit(options: OrbitOptions): OrbitState {
   // A corner faces the viewer, as on a cube held up to be looked at.
   const corner = new Quaternion().setFromEuler(new Euler(0.56, -0.74, 0.2));
-  const start: Quat = (options.pose && usable(options.pose)) || [corner.x, corner.y, corner.z, corner.w];
-  let state: OrbitState = options.drifting && options.speed !== 0
-    ? { kind: "drifting", pose: start } : { kind: "resting", pose: start };
-  // The stage reads this every frame, so it is kept in step rather than made anew.
-  const spin = new Quaternion(...start);
-
-  const send = (event: OrbitEvent) => {
-    state = stepOrbit(state, event, options).state;
-    spin.set(...state.pose);
-  };
-
-  return {
-    /** The orientation itself. Read it; change it only through the methods. */
-    quaternion: spin as Readonly<Quaternion>,
-    get pose(): [number, number, number, number] { return [...state.pose]; },
-    get velocity() { return velocityOf(state, options); },
-    get state() { return state; },
-    /** Turns by these angles now, as a drag does. */
-    rotate(yaw: number, pitch: number) { send({ type: "rotate", yaw, pitch }); },
-    /** Sets the rate, in radians a second, the cube carries on turning at. */
-    fling(yaw: number, pitch: number) { send({ type: "fling", yaw, pitch }); },
-    stop() { send({ type: "stop" }); },
-    /** Turns to `pose` and stops; ignored if `pose` is not a usable quaternion. */
-    setPose(pose: Pose) { send({ type: "pose", pose }); },
-    /** Moves `dt` seconds on, easing any fling back to the idle turn, or to stillness without `drifting`. */
-    step(dt: number, drifting: boolean) { send({ type: "tick", dt, drifting }); },
-  };
+  const pose: Quat = (options.pose && usable(options.pose)) || [corner.x, corner.y, corner.z, corner.w];
+  return options.drifting && options.speed !== 0 ? { kind: "drifting", pose } : { kind: "resting", pose };
 }
-
-export type Orbit = ReturnType<typeof createOrbit>;

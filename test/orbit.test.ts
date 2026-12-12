@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { stepOrbit, velocityOf, type OrbitEvent, type OrbitRules, type OrbitState } from "../src/orbit";
+import { startOrbit, stepOrbit, velocityOf, type OrbitEvent, type OrbitRules, type OrbitState } from "../src/orbit";
 
 const rules: OrbitRules = { speed: 0.5, settle: 2 };
 const front = [0, 0, 0, 1] as const;
@@ -48,5 +48,15 @@ describe("stepOrbit", () => {
       expect(next.kind).toBe(state.kind);
       expect(next.pose[1]).toBeCloseTo(Math.sin(0.1), 10);
     }
+  });
+
+  it("starts drifting toward a corner, or facing a usable pose at rest without drifting", () => {
+    const corner = startOrbit({ ...rules, drifting: true });
+    expect(corner.kind).toBe("drifting");
+    expect(corner.pose).not.toEqual(front);
+    const posed = startOrbit({ ...rules, drifting: false, pose: [0, 2, 0, 2] });
+    expect(posed.kind).toBe("resting");
+    posed.pose.forEach((value, index) => expect(value).toBeCloseTo([0, Math.SQRT1_2, 0, Math.SQRT1_2][index], 12));
+    expect(startOrbit({ ...rules, drifting: false, pose: [0, 0, 0, 0] }).pose).toEqual(corner.pose);
   });
 });

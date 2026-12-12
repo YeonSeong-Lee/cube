@@ -1,5 +1,4 @@
 import { machine, to, type Step } from "./machine";
-import type { Orbit } from "./orbit";
 
 /**
  * A drag as a state machine, one pointer at a time:
@@ -91,46 +90,22 @@ export const stepDrag: (state: DragState, event: DragEvent, rules: DragRules) =>
     },
   });
 
-export interface DragOptions extends DragRules {
+export interface DragOptions {
   /** The element a drag starts on. */
   target: HTMLElement;
-  /** Gets `data-dragging` while a drag is under way, and `touch-action: pan-y` when it is the target. */
+  /** Gets `touch-action: pan-y` when it is the target and has none of its own. */
   canvas: HTMLCanvasElement;
-  orbit: Orbit;
-  /** Asked when a pointer goes down; false ignores it. */
-  allowed: () => boolean;
-  /** The cube turned and needs drawing. */
-  moved: () => void;
+  /** Takes each pointer event, as a {@link DragEvent} for {@link stepDrag}. */
+  send: (event: DragEvent) => void;
 }
 
 /**
- * Turns `orbit` by dragging on `target`: turns pointer events into {@link DragEvent}s, runs them
- * through {@link stepDrag}, and carries out the effects. Owns its listeners and gives them back on `detach`.
+ * Turns pointer events on `target` into {@link DragEvent}s. Which of them become a drag, and what a
+ * drag does, is for {@link stepDrag} and whoever runs it. Owns its listeners and gives them back on `detach`.
  */
-export function attachDrag(options: DragOptions) {
-  const { target, canvas, orbit } = options;
-  let state: DragState = idle;
-
-  // What each effect does out here.
-  const perform: { [T in DragEffect["type"]]: (effect: Extract<DragEffect, { type: T }>) => void } = {
-    begin: () => { canvas.dataset.dragging = "true"; },
-    turn: (effect) => {
-      orbit.rotate(effect.yaw, effect.pitch);
-      orbit.fling(effect.yawRate, effect.pitchRate);
-      options.moved();
-    },
-    end: (effect) => { if (effect.stop) orbit.stop(); },
-  };
-
-  const send = (event: DragEvent) => {
-    const result = stepDrag(state, event, options);
-    state = result.state;
-    for (const effect of result.effects) (perform[effect.type] as (effect: DragEffect) => void)(effect);
-    if (state.kind !== "dragging") delete canvas.dataset.dragging;
-  };
-
+export function attachDrag({ target, canvas, send }: DragOptions) {
   const down = (event: PointerEvent) => {
-    if (event.button !== 0 || !options.allowed()) return;
+    if (event.button !== 0) return;
     if ((event.target as Element).closest("a, button, input, video")) return;
     // Whether a touch here may also scroll the page vertically, which the browser decides for itself.
     const scrolls = event.pointerType !== "mouse" &&
@@ -150,13 +125,7 @@ export function attachDrag(options: DragOptions) {
   window.addEventListener("pointercancel", up);
 
   return {
-    /** A pointer is down on the cube; the idle turn waits until it lets go. */
-    get active() { return state.kind !== "idle"; },
-    get state() { return state; },
-    /** Drops a drag under way, as if the pointer had let go without a fling. */
-    cancel() { send({ type: "cancel" }); },
     detach() {
-      send({ type: "cancel" });
       target.removeEventListener("pointerdown", down);
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
@@ -165,5 +134,3 @@ export function attachDrag(options: DragOptions) {
     },
   };
 }
-
-export type Drag = ReturnType<typeof attachDrag>;
