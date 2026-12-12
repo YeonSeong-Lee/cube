@@ -258,8 +258,10 @@ pnpm test
 pnpm typecheck
 ```
 
-The demo takes `?video=/clip.mp4` to put a clip on every other channel. Its buttons, or the keys `R L U D F B M E S`
-(with Shift for counter-clockwise), turn a face; it exposes the cube as `window.cube` for the console.
+The demo at `/` is a scroll-through landing page: it opens on the Rubik's colours and changes what the screens show,
+the program and the spread as you scroll. The playground at `/playground/` has a control for every runtime option;
+it takes `?video=/clip.mp4` to put a clip on every other channel, and its buttons, or the keys `R L U D F B M E S`
+(with Shift for counter-clockwise), turn a face. Both expose the cube as `window.cube` for the console.
 
 Tested with three 0.170 and 0.187 in desktop Chrome, and in Safari on the iOS 17.2 simulator (rendering, muted
 inline video, touch drag and scroll, reduced motion). Real iOS and Android devices, and other three versions, are

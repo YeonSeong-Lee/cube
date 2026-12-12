@@ -3,28 +3,140 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>screen-cube demo</title>
-  <style>
-    html, body { margin: 0; height: 100%; background: #060606; color: #d6fb41; font: 14px system-ui, sans-serif; }
-    canvas { display: block; width: 100%; height: 100%; cursor: grab; }
-    canvas[data-dragging] { cursor: grabbing; }
-    form { position: fixed; left: 16px; right: 16px; bottom: 16px; display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; }
-    label { display: flex; gap: 8px; align-items: center; white-space: nowrap; }
-    #moves { display: flex; flex-wrap: wrap; gap: 4px; }
-    #moves button { min-width: 2.6em; padding: 4px 6px; border: 1px solid #d6fb41; border-radius: 4px;
-      background: transparent; color: inherit; font: 600 13px ui-monospace, monospace; cursor: pointer; }
-    #moves button:hover, #moves button:focus-visible { background: #d6fb4122; }
-  </style>
+  <title>screen-cube — a Rubik's cube of television sets</title>
+  <meta name="description" content="A 3×3×3 cube of CRT screens that keeps turning like a Rubik's cube, in three.js. Feed it images and videos." />
+  <meta name="theme-color" content="#070807" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;600&display=swap" />
+  <link rel="stylesheet" href="./story.css" />
 </head>
 <body>
-  <canvas id="cube" aria-label="A cube of screens, turning"></canvas>
-  <form>
-    <label>spread <input id="spread" type="range" min="0" max="1" step="0.01" value="0" /></label>
-    <label><input id="paused" type="checkbox" /> paused</label>
-    <label><input id="still" type="checkbox" /> reduced motion</label>
-    <label><input id="twisting" type="checkbox" checked /> random twists</label>
-    <div id="moves" role="group" aria-label="Turn a face (keys: letter, Shift for counter-clockwise)"></div>
-  </form>
+  <div class="atmosphere" aria-hidden="true">
+    <div class="floor"></div>
+    <div class="scanlines"></div>
+    <div class="vignette"></div>
+  </div>
+
+  <div class="stage">
+    <canvas id="cube" aria-hidden="true"></canvas>
+  </div>
+
+  <p class="readout" aria-live="off">
+    <span class="dot" aria-hidden="true"></span>
+    <span>twists <b id="twists">0000</b></span>
+    <span>epoch <b id="epoch">00</b></span>
+    <span>prog <b id="prog">rubik · still</b></span>
+  </p>
+
+  <main>
+    <header class="hero" data-step="hero">
+      <div class="hero-text">
+        <p class="kicker">three.js · 54 screens · one texture</p>
+        <h1>screen<span>-</span>cube</h1>
+        <p class="tagline">A Rubik's cube of <em>television sets</em>, turning forever.</p>
+        <div class="actions">
+          <div class="install">
+            <code id="install-cmd">npm i screen-cube three</code>
+            <button type="button" id="copy" aria-label="Copy install command">copy</button>
+          </div>
+          <a class="playground" href="./playground/">Open the playground <span aria-hidden="true">→</span></a>
+        </div>
+      </div>
+      <a class="cue" href="#wall"><span>scroll</span><i aria-hidden="true"></i></a>
+    </header>
+
+    <section id="wall" data-step="wall" data-side="left">
+      <div class="card">
+        <p class="num">01</p>
+        <h2>A wall of <em>televisions</em></h2>
+        <p>Every one of the 54 screens is tuned to a channel. Give it images and videos; each screen shows a card,
+          then the still, then the video, as each arrives. With none, it wears the six colours of a Rubik's cube, as it did a moment ago; these channels were painted on a canvas in this page.</p>
+<pre><code>createScreenCube(canvas, {
+  sources: [
+    { title: "Bars", image: bars },
+    { title: "News", image: still, video: clip },
+  ],
+});</code></pre>
+      </div>
+    </section>
+
+    <section id="programme" data-step="programme" data-side="right">
+      <div class="card">
+        <p class="num">02</p>
+        <h2>The <em>programme</em></h2>
+        <p>A program says which channel each screen shows in each epoch. Written in terms of the solved cube, it is
+          shuffled by the cube itself; a new line-up ripples across the screens.</p>
+        <div class="tabs" role="group" aria-label="Program">
+          <button type="button" data-program="faces" aria-pressed="true">faces</button>
+          <button type="button" data-program="mosaic" aria-pressed="false">mosaic</button>
+          <button type="button" data-program="together" aria-pressed="false">together</button>
+        </div>
+<pre><code id="program-code">(s, epoch, n) =&gt; (s.face + epoch) % n</code></pre>
+      </div>
+    </section>
+
+    <section id="apart" data-step="apart" data-side="left">
+      <div class="card">
+        <p class="num">03</p>
+        <h2>Pulled <em>apart</em></h2>
+        <p>One number, <code>spread</code>, from 0 to 1, moves the cubies apart, shrinks them, dims them and swings
+          the cube away. Tie it to scroll, as this page does; going back returns exactly the same pose.</p>
+<pre><code>addEventListener("scroll", () =&gt;
+  cube.update({ spread: progress }),
+  { passive: true });</code></pre>
+        <p class="meter" aria-hidden="true">spread <b id="spread">0.00</b><span><i id="spread-bar"></i></span></p>
+      </div>
+    </section>
+
+    <section id="texture" data-step="texture" data-side="right">
+      <div class="card">
+        <p class="num">04</p>
+        <h2>One texture, <em>two draws</em></h2>
+        <p>Every channel is drawn into one shared canvas texture; the 54 screens are one <code>InstancedMesh</code>,
+          the 27 bodies another.</p>
+        <ul>
+          <li><b>Off screen, nothing runs.</b> Scrolled away, hidden tab or paused: no frames, videos paused.</li>
+          <li><b>Reduced motion</b> gets a still cube that redraws only when something changes.</li>
+          <li><b>Save-Data</b> plays no videos; small and touch screens play three.</li>
+          <li><b>One upload per new frame</b>, and only when a video presented one.</li>
+        </ul>
+      </div>
+    </section>
+
+    <section id="checked" data-step="checked" data-side="left">
+      <div class="card">
+        <p class="num">05</p>
+        <h2>Every state, <em>checked</em></h2>
+        <p>Lifecycle, drag, twist, orbit and line-up are small state machines written as transition tables. One
+          product automaton runs all five, and a test walks every one of its ~10,000 reachable abstract states,
+          checking five invariants on each step.</p>
+        <p class="aside">Right now the cube is playing <code>(R U R′ U′) × 6</code>, which comes back where it
+          started. <b id="moves-left"></b></p>
+<pre><code>cube.update({ twisting: false });
+cube.twist(...sexyMove, ...sexyMove, …);</code></pre>
+      </div>
+    </section>
+
+    <footer data-step="footer">
+      <div class="card footer-card">
+        <h2>Put one <em>on air</em></h2>
+        <div class="install">
+          <code>npm i screen-cube three</code>
+          <button type="button" class="copy-again" aria-label="Copy install command">copy</button>
+        </div>
+<pre><code>import { createScreenCube } from "screen-cube";
+
+const cube = createScreenCube(canvas, { sources });
+// …
+cube.dispose();</code></pre>
+        <p class="links"><a href="https://github.com/YeonSeong-Lee/cube#readme">Read the README</a>
+          <span aria-hidden="true">·</span> <a href="./playground/">Try every option in the playground</a>
+          <span aria-hidden="true">·</span> MIT <span aria-hidden="true">·</span> three ≥ 0.170</p>
+      </div>
+    </footer>
+  </main>
+
   <script type="module" src="./main.ts"></script>
 </body>
 </html>
