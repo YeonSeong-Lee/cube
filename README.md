@@ -133,8 +133,8 @@ Starts the cube on `canvas` and returns its handle. Throws if `sources` is empty
 | member | |
 | --- | --- |
 | `update({ paused?, spread?, reducedMotion?, twisting?, drifting?, draggable? })` | `paused` stops all work until set back; `spread` is 0–1; `reducedMotion` overrides the visitor's setting from then on. `twisting`, `drifting` and `draggable` switch random turns, the idle turn and dragging on and off; the first two start from the `twist` and `drift` options. |
-| `twist(...moves)` | Plays these quarter turns next, in order, ahead of random ones; each is `{ axis: 0 \| 1 \| 2, layer: -1 \| 0 \| 1, turns: 1 \| -1 }`. Invalid ones are dropped. With motion reduced they land at once. |
-| `setPose(pose)` | Turns the whole cube to a quaternion `[x, y, z, w]` and stops any fling. |
+| `twist(...moves)` | Plays these quarter turns next, in order, ahead of random ones; each is `{ axis: 0 \| 1 \| 2, layer: -1 \| 0 \| 1, turns: 1 \| -1 }`. Invalid ones are dropped. With motion reduced they land at once. Ignored once the cube has failed or been disposed. |
+| `setPose(pose)` | Turns the whole cube to a quaternion `[x, y, z, w]` and stops any fling. Ignored once the cube has failed or been disposed. |
 | `state` | `{ twists, epoch, playing, pose }`: quarter turns finished, line-ups so far, videos playing now, and the orientation as a quaternion `[x, y, z, w]`. |
 | `dispose()` | Releases the renderer, listeners, textures and videos. The canvas stays in the page. Safe to call twice. |
 
@@ -212,6 +212,8 @@ Also exported: `defaultSources`, `defaultProgram`, `defaultLook`, `plainLook`, `
 - **Touch.** On the default drag target the canvas gets `touch-action: pan-y`, so a page still scrolls vertically
   over it while a sideways drag turns the cube. A touch that starts out more vertical than horizontal is left to the
   page and does not turn the cube.
+- **A drag lasts only while the cube can take one.** Pausing, hiding the tab, scrolling the cube away, a failure,
+  `dispose()` or `update({ draggable: false })` drops a drag under way, without a fling.
 - **Accessibility.** The cube is decoration and says nothing to assistive technology; mark the canvas
   `aria-hidden="true"`, or give it `role="img"` and an `aria-label` if it carries meaning.
 
@@ -224,6 +226,29 @@ A picture that cannot be uploaded is left out, with a warning in the console, an
 default `crossOrigin: "anonymous"` the browser already refuses to load such media; with `null` it loads, and the cube
 checks each picture before it reaches the shared texture, so one bad source cannot freeze the others.
 
+## How it works
+
+Each moving part is a small state machine, written as a table of states by events instead of a `switch`
+(`src/machine.ts`). Each step is a pure function returning the next state and the effects to carry out.
+
+| part | states | moved by |
+| --- | --- | --- |
+| lifecycle (`src/lifecycle.ts`) | `running`, `still`, `halted`, `failed`, `disposed` | page conditions, failure, `dispose()` |
+| drag (`src/drag.ts`) | `idle`, `pressed`, `dragging` | pointer events |
+| twist (`src/twister.ts`) | `resting`, `turning` | time, `twist()` |
+| orbit (`src/orbit.ts`) | `drifting`, `coasting`, `resting` | time, a drag's fling, `setPose()` |
+| lineup (`src/lineup.ts`) | `showing`, `rippling` | time |
+
+`stepCube` (`src/cube-machine.ts`) runs all five as one product automaton: it alone decides how they move together,
+for instance that time passes only while `running` and that a drag holds the idle turn. `createScreenCube` keeps that
+one state, sends it the page's events, and carries out what comes back: settling a turn, switching a screen, drawing.
+
+`test/cube-machine.test.ts` model-checks the product. With the continuous values (clock, pose, how far a turn has
+got) abstracted away it is finite, about ten thousand states; the test visits every one reachable under 23 kinds of
+event and checks five invariants on each step, among them that a failed cube never moves and that a drag is only
+ever under way on a cube on show. A broken invariant fails the test with the shortest run of events that breaks it.
+Only the first concrete state to reach each abstract one is checked, so this explores the product; it does not prove it.
+
 ## Develop
 
 ```sh
@@ -233,7 +258,8 @@ pnpm test
 pnpm typecheck
 ```
 
-The demo takes `?video=/clip.mp4` to put a clip on every other channel.
+The demo takes `?video=/clip.mp4` to put a clip on every other channel. Its buttons, or the keys `R L U D F B M E S`
+(with Shift for counter-clockwise), turn a face; it exposes the cube as `window.cube` for the console.
 
 Tested with three 0.170 and 0.187 in desktop Chrome, and in Safari on the iOS 17.2 simulator (rendering, muted
 inline video, touch drag and scroll, reduced motion). Real iOS and Android devices, and other three versions, are
