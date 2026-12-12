@@ -1,3 +1,4 @@
+import { machine, to, type Step } from "./machine";
 import type { Orbit } from "./orbit";
 
 /**
@@ -46,36 +47,49 @@ const threshold = 4;
 // The shortest gap between two moves that a fling rate is worked out from, in seconds.
 const shortest = 0.008;
 
-/** The state after `event`, and what to do about it. Pure. */
-export function stepDrag(state: DragState, event: DragEvent, rules: DragRules): { state: DragState; effects: DragEffect[] } {
-  const stay = { state, effects: [] };
-  switch (event.type) {
-    case "down":
-      if (state.kind !== "idle") return stay;
-      return { state: { kind: "pressed", ...event }, effects: [] };
-    case "cancel":
-      return { state: idle, effects: state.kind === "dragging" ? [{ type: "end", stop: false }] : [] };
-    case "up":
-      if (state.kind === "idle" || event.id !== state.id) return stay;
-      return { state: idle, effects: state.kind === "dragging" ? [{ type: "end", stop: !rules.inertia }] : [] };
-    case "move": {
-      if (state.kind === "idle" || event.id !== state.id) return stay;
-      const dx = event.x - state.x, dy = event.y - state.y;
-      const effects: DragEffect[] = [];
-      if (state.kind === "pressed") {
-        if (Math.hypot(dx, dy) < threshold) return stay;
+type Pressed = Extract<DragState, { kind: "pressed" }>;
+type Dragging = Extract<DragState, { kind: "dragging" }>;
+type Move = Extract<DragEvent, { type: "move" }>;
+type Up = Extract<DragEvent, { type: "up" }>;
+type Result = Step<DragState, DragEffect>;
+
+const stay = (state: DragState): Result => to(state);
+
+/** Turns by a move from where the pointer last was, and keeps dragging from there. */
+const turn = (state: Pressed | Dragging, event: Move, rules: DragRules, ...before: DragEffect[]): Result => {
+  const seconds = Math.max(shortest, (event.time - state.time) / 1000);
+  const yaw = (event.x - state.x) * rules.speed, pitch = (event.y - state.y) * rules.speed;
+  // The last movement carries on as inertia after the pointer lets go.
+  return to<DragState, DragEffect>({ kind: "dragging", id: state.id, x: event.x, y: event.y, time: event.time },
+    ...before, { type: "turn", yaw, pitch, yawRate: yaw / seconds, pitchRate: pitch / seconds });
+};
+// Moves and ups from another pointer than the one that went down are ignored.
+const mine = <S extends Pressed | Dragging, E extends Move | Up>(act: (state: S, event: E, rules: DragRules) => Result) =>
+  (state: S, event: E, rules: DragRules) => event.id === state.id ? act(state, event, rules) : stay(state);
+
+/** The state after `event`, and what to do about it. Pure. Pairs left out of the table change nothing. */
+export const stepDrag: (state: DragState, event: DragEvent, rules: DragRules) => Result =
+  machine<DragState, "kind", DragEvent, DragRules, DragEffect>("kind", {
+    idle: {
+      down: (_, { type, ...pointer }) => to({ kind: "pressed", ...pointer }),
+    },
+    pressed: {
+      move: mine((state: Pressed, event: Move, rules) => {
+        const dx = event.x - state.x, dy = event.y - state.y;
+        if (Math.hypot(dx, dy) < threshold) return stay(state);
         // A touch that sets off more down than across is the page scrolling; leave the cube where it is.
-        if (state.scrolls && Math.abs(dy) > Math.abs(dx)) return { state: idle, effects: [] };
-        effects.push({ type: "begin" });
-      }
-      const seconds = Math.max(shortest, (event.time - state.time) / 1000);
-      const yaw = dx * rules.speed, pitch = dy * rules.speed;
-      // The last movement carries on as inertia after the pointer lets go.
-      effects.push({ type: "turn", yaw, pitch, yawRate: yaw / seconds, pitchRate: pitch / seconds });
-      return { state: { kind: "dragging", id: state.id, x: event.x, y: event.y, time: event.time }, effects };
-    }
-  }
-}
+        if (state.scrolls && Math.abs(dy) > Math.abs(dx)) return to(idle);
+        return turn(state, event, rules, { type: "begin" });
+      }),
+      up: mine((_: Pressed, __: Up) => to(idle)),
+      cancel: () => to(idle),
+    },
+    dragging: {
+      move: mine((state: Dragging, event: Move, rules) => turn(state, event, rules)),
+      up: mine((_: Dragging, __: Up, rules) => to<DragState, DragEffect>(idle, { type: "end", stop: !rules.inertia })),
+      cancel: () => to(idle, { type: "end", stop: false }),
+    },
+  });
 
 export interface DragOptions extends DragRules {
   /** The element a drag starts on. */
@@ -97,24 +111,21 @@ export function attachDrag(options: DragOptions) {
   const { target, canvas, orbit } = options;
   let state: DragState = idle;
 
+  // What each effect does out here.
+  const perform: { [T in DragEffect["type"]]: (effect: Extract<DragEffect, { type: T }>) => void } = {
+    begin: () => { canvas.dataset.dragging = "true"; },
+    turn: (effect) => {
+      orbit.rotate(effect.yaw, effect.pitch);
+      orbit.fling(effect.yawRate, effect.pitchRate);
+      options.moved();
+    },
+    end: (effect) => { if (effect.stop) orbit.stop(); },
+  };
+
   const send = (event: DragEvent) => {
     const result = stepDrag(state, event, options);
     state = result.state;
-    for (const effect of result.effects) {
-      switch (effect.type) {
-        case "begin":
-          canvas.dataset.dragging = "true";
-          break;
-        case "turn":
-          orbit.rotate(effect.yaw, effect.pitch);
-          orbit.fling(effect.yawRate, effect.pitchRate);
-          options.moved();
-          break;
-        case "end":
-          if (effect.stop) orbit.stop();
-          break;
-      }
-    }
+    for (const effect of result.effects) (perform[effect.type] as (effect: DragEffect) => void)(effect);
     if (state.kind !== "dragging") delete canvas.dataset.dragging;
   };
 

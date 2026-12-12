@@ -1,3 +1,5 @@
+import { machine, to, type Row } from "./machine";
+
 /**
  * The cube's life as a state machine. Four conditions from the page decide between three live modes;
  * `failed` and `disposed` are final, and no condition brings the cube back from them.
@@ -31,10 +33,10 @@ export type LifecycleEvent =
   | { type: "fail" }
   | { type: "dispose" };
 
-export interface Lifecycle {
-  readonly mode: Mode;
-  readonly conditions: Readonly<Conditions>;
-}
+/** One state for each mode, each with the conditions last seen. */
+export type Lifecycle = {
+  [M in Mode]: { readonly mode: M; readonly conditions: Readonly<Conditions> };
+}[Mode];
 
 const live = (conditions: Conditions): Mode =>
   conditions.paused || !conditions.onScreen || conditions.hidden ? "halted"
@@ -49,17 +51,25 @@ export function startLifecycle(conditions: Conditions): Lifecycle {
   return { mode: live(conditions), conditions: { ...conditions } };
 }
 
+type Change = Extract<LifecycleEvent, { type: "change" }>;
+const merged = (state: Lifecycle, event: Change): Conditions => ({ ...state.conditions, ...event.conditions });
+
+// The three live modes share a row: the conditions choose among them, and `fail` or `dispose` leave them.
+const alive: Row<Lifecycle, Lifecycle, LifecycleEvent, void, never> = {
+  change: (state, event) => to(startLifecycle(merged(state, event))),
+  fail: ({ conditions }) => to({ mode: "failed", conditions }),
+  dispose: ({ conditions }) => to({ mode: "disposed", conditions }),
+};
+// Once final, conditions are still recorded but no longer choose the mode. Events left out stay put.
+const record = (state: Lifecycle, event: Change) => to<Lifecycle>({ mode: state.mode, conditions: merged(state, event) });
+
+const lifecycle = machine<Lifecycle, "mode", LifecycleEvent>("mode", {
+  running: alive,
+  still: alive,
+  halted: alive,
+  failed: { change: record, dispose: ({ conditions }) => to({ mode: "disposed", conditions }) },
+  disposed: { change: record },
+});
+
 /** The state after `event`. Pure: the caller acts on the difference between the two. */
-export function transition(state: Lifecycle, event: LifecycleEvent): Lifecycle {
-  switch (event.type) {
-    case "dispose":
-      return state.mode === "disposed" ? state : { ...state, mode: "disposed" };
-    case "fail":
-      return isFinal(state.mode) ? state : { ...state, mode: "failed" };
-    case "change": {
-      const conditions = { ...state.conditions, ...event.conditions };
-      // Conditions are still recorded once final, but they no longer choose the mode.
-      return { conditions, mode: isFinal(state.mode) ? state.mode : live(conditions) };
-    }
-  }
-}
+export const transition = (state: Lifecycle, event: LifecycleEvent): Lifecycle => lifecycle(state, event).state;
