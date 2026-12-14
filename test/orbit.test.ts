@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { startOrbit, stepOrbit, velocityOf, type OrbitEvent, type OrbitRules, type OrbitState } from "../src/orbit";
+import { startOrbit, stepOrbit, type OrbitEvent, type OrbitRules, type OrbitState } from "../src/orbit";
 
 const rules: OrbitRules = { speed: 0.5, settle: 2 };
 const front = [0, 0, 0, 1] as const;
@@ -26,9 +26,9 @@ describe("stepOrbit", () => {
 
   it("eases into drifting when switched on, and out of it when switched off", () => {
     const starting = stepOrbit({ kind: "resting", pose: front }, tick(true), rules).state;
-    expect(starting.kind).toBe("coasting");
-    expect(velocityOf(starting, rules).yaw).toBeGreaterThan(0);
-    expect(velocityOf(starting, rules).yaw).toBeLessThan(rules.speed);
+    if (starting.kind !== "coasting") throw new Error(`expected coasting, got ${starting.kind}`);
+    expect(starting.yaw).toBeGreaterThan(0);
+    expect(starting.yaw).toBeLessThan(rules.speed);
     expect(stepOrbit({ kind: "drifting", pose: front }, tick(false), rules).state.kind).toBe("coasting");
     expect(stepOrbit({ kind: "resting", pose: front }, tick(false), rules).state).toEqual({ kind: "resting", pose: front });
   });

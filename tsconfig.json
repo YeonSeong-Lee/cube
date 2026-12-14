@@ -8,7 +8,6 @@
     "skipLibCheck": true,
     "noEmit": true,
     "isolatedModules": true,
-    "isolatedDeclarations": false,
     "types": []
   },
   "include": ["src", "test", "tsdown.config.ts"]

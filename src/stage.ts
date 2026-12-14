@@ -95,7 +95,7 @@ export function createStage(canvas: HTMLCanvasElement, options: StageOptions) {
       channel.needsUpdate = switched.needsUpdate = true;
     },
     /** Fits the cube to the canvas's size. False while the canvas has no size. */
-    resize(layout?: (size: { width: number; height: number }) => { fit?: number; lift?: number }) {
+    resize(layout?: Settings["layout"]) {
       const { width, height } = canvas.getBoundingClientRect();
       if (!width || !height) return false;
       renderer.setSize(width, height, false);
@@ -137,5 +137,3 @@ export function createStage(canvas: HTMLCanvasElement, options: StageOptions) {
     },
   };
 }
-
-export type Stage = ReturnType<typeof createStage>;

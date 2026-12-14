@@ -1,4 +1,4 @@
-import { createScreenCube, defaultSources, type Program, type Twist } from "screen-cube";
+import { createScreenCube, defaultProgram, defaultSources, type Program, type Twist } from "screen-cube";
 import { storyChannels } from "./channels";
 import { lookAt, slerp, type Quat } from "./pose";
 
@@ -12,7 +12,7 @@ const $ = (id: string) => document.getElementById(id)!;
 // The programme. `program` cannot change on a running cube, so this one reads `mode` each time it is asked, which
 // is once per screen at the start of every line-up: a new mode lands with the next line-up, rippling in.
 const programs: Record<string, Program> = {
-  faces: (screen, epoch, count) => (screen.face + epoch) % count,
+  faces: defaultProgram,
   mosaic: (screen, epoch, count) => Math.floor(screen.seed * count + epoch) % count,
   together: (_screen, epoch) => epoch,
 };
@@ -109,7 +109,7 @@ let tween = 0;
 function turnTo(target: Quat, ms = 1100) {
   cancelAnimationFrame(tween);
   if (reduced.matches) return cube.setPose(target);
-  const from = cube.state.pose as Quat;
+  const from = cube.state.pose;
   const start = performance.now();
   const frame = (now: number) => {
     const t = Math.min(1, (now - start) / ms);
@@ -226,7 +226,7 @@ for (const tab of document.querySelectorAll<HTMLButtonElement>("[data-program]")
 for (const button of document.querySelectorAll<HTMLButtonElement>("#copy, .copy-again"))
   button.addEventListener("click", async () => {
     try {
-      await navigator.clipboard.writeText("npm i screen-cube three");
+      await navigator.clipboard.writeText(button.closest(".install")?.querySelector("code")?.textContent ?? "npm i screen-cube three");
       button.textContent = "copied";
     } catch {
       button.textContent = "⌘C";

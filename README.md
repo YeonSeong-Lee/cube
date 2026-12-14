@@ -198,7 +198,7 @@ createScreenCube(canvas, { twist: { next: () => moves[n++ % moves.length] } });
 ```
 
 Also exported: `defaultSources`, `defaultProgram`, `defaultLook`, `plainLook`, `randomTwist`, and the types
-`ScreenCube`, `ScreenCubeOptions`, `ScreenCubeInput`, `ScreenCubeState`, `Source`, `Program`, `Screen`, `Twist`,
+`ScreenCube`, `ScreenCubeOptions`, `ScreenCubeInput`, `ScreenCubeState`, `Pose`, `Source`, `Program`, `Screen`, `Twist`,
 `Axis`, `Look`, `LookFor`.
 
 ## Behaviour and cost

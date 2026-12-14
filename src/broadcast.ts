@@ -1,5 +1,6 @@
 import { CanvasTexture, NoColorSpace } from "three";
 import type { Screen } from "./cube-state";
+import type { Settings } from "./options";
 
 /** One channel of the cube. Give it a `video` to play, an `image` to show until then, or both. */
 export interface Source {
@@ -49,7 +50,7 @@ export function sheetLayout(count: number, resolution = 256) {
 
 export interface BroadcastOptions {
   resolution?: number;
-  crossOrigin: "anonymous" | "use-credentials" | null;
+  crossOrigin: Settings["crossOrigin"];
   accent: string;
   /** Called when a picture arrived while nothing else was asking for a frame. */
   changed: () => void;
@@ -182,7 +183,7 @@ export function createBroadcast(sources: readonly Source[], options: BroadcastOp
         else player.video.pause();
       }
     },
-    /** Copies any new video frames onto the sheet; true when it needs uploading again. */
+    /** Copies any new video frames onto the sheet, and marks it for upload when they changed it. */
     update() {
       for (const [index, player] of players.entries()) {
         if (!player?.fresh || player.blocked || player.video.readyState < 2) continue;
@@ -197,10 +198,10 @@ export function createBroadcast(sources: readonly Source[], options: BroadcastOp
         cover(player.video, player.video.videoWidth, player.video.videoHeight, index);
         fresh = true;
       }
-      if (!fresh) return false;
-      fresh = false;
-      texture.needsUpdate = true;
-      return true;
+      if (fresh) {
+        fresh = false;
+        texture.needsUpdate = true;
+      }
     },
     get playing() {
       return players.filter((player) => player && !player.video.paused).length;
@@ -220,5 +221,3 @@ export function createBroadcast(sources: readonly Source[], options: BroadcastOp
     },
   };
 }
-
-export type Broadcast = ReturnType<typeof createBroadcast>;

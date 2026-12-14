@@ -9,8 +9,6 @@ export interface OrbitRules {
   settle: number;
 }
 
-type Quat = readonly [number, number, number, number];
-
 /**
  * The whole cube's turning as a hybrid automaton. Each mode says how the orientation flows on `tick`;
  * `coasting` eases its rate toward the one `drifting` asks for and lands in that rate's mode once there.
@@ -22,11 +20,11 @@ type Quat = readonly [number, number, number, number];
  */
 export type OrbitState =
   /** Turning about the vertical at the idle speed. */
-  | { kind: "drifting"; pose: Quat }
+  | { kind: "drifting"; pose: Pose }
   /** Turning at a rate of its own, in radians a second, easing toward the rate `drifting` asks for. */
-  | { kind: "coasting"; pose: Quat; yaw: number; pitch: number }
+  | { kind: "coasting"; pose: Pose; yaw: number; pitch: number }
   /** Not turning. */
-  | { kind: "resting"; pose: Quat };
+  | { kind: "resting"; pose: Pose };
 
 export type OrbitEvent =
   /** `dt` seconds pass. `drifting` says whether the cube should turn when left alone. */
@@ -46,17 +44,17 @@ const fastest = 9;
 // A rate this close to the one it eases toward has reached it, in radians a second.
 const near = 1e-4;
 
-const vertical = new Vector3(0, 1, 0), horizontal = new Vector3(1, 0, 0);
+const orbitUp = new Vector3(0, 1, 0), orbitRight = new Vector3(1, 0, 0);
 const work = new Quaternion(), turn = new Quaternion();
 
 /** `pose` turned by `yaw` about the vertical, then `pitch` about the horizontal. */
-const rotated = (pose: Quat, yaw: number, pitch: number): Quat => {
-  work.set(...pose).premultiply(turn.setFromAxisAngle(vertical, yaw))
-    .premultiply(turn.setFromAxisAngle(horizontal, pitch)).normalize();
+const rotated = (pose: Pose, yaw: number, pitch: number): Pose => {
+  work.set(...pose).premultiply(turn.setFromAxisAngle(orbitUp, yaw))
+    .premultiply(turn.setFromAxisAngle(orbitRight, pitch)).normalize();
   return [work.x, work.y, work.z, work.w];
 };
 /** `pose` normalised, or null if it is not a usable quaternion. */
-const usable = (pose: Pose): Quat | null => {
+const usable = (pose: Pose): Pose | null => {
   if (pose.length < 4 || !pose.every(Number.isFinite)) return null;
   work.set(pose[0], pose[1], pose[2], pose[3]);
   if (work.lengthSq() === 0) return null;
@@ -65,7 +63,7 @@ const usable = (pose: Pose): Quat | null => {
 };
 
 /** One tick of easing from `yaw` and `pitch` toward the idle rate, landing in that rate's mode once there. */
-const coast = (pose: Quat, yaw: number, pitch: number, dt: number, drifting: boolean, rules: OrbitRules): Result => {
+const coast = (pose: Pose, yaw: number, pitch: number, dt: number, drifting: boolean, rules: OrbitRules): Result => {
   const target = drifting ? rules.speed : 0;
   const pull = 1 - Math.exp(-dt * rules.settle);
   yaw += (target - yaw) * pull;
@@ -111,11 +109,6 @@ export const stepOrbit: (state: OrbitState, event: OrbitEvent, rules: OrbitRules
     },
   });
 
-/** The rates the cube is turning at in `state`, in radians a second. */
-export const velocityOf = (state: OrbitState, rules: OrbitRules) =>
-  state.kind === "coasting" ? { yaw: state.yaw, pitch: state.pitch }
-    : { yaw: state.kind === "drifting" ? rules.speed : 0, pitch: 0 };
-
 export interface OrbitOptions extends OrbitRules {
   /** The orientation to start in. Default a corner toward the viewer. */
   pose?: Pose;
@@ -127,6 +120,6 @@ export interface OrbitOptions extends OrbitRules {
 export function startOrbit(options: OrbitOptions): OrbitState {
   // A corner faces the viewer, as on a cube held up to be looked at.
   const corner = new Quaternion().setFromEuler(new Euler(0.56, -0.74, 0.2));
-  const pose: Quat = (options.pose && usable(options.pose)) || [corner.x, corner.y, corner.z, corner.w];
+  const pose: Pose = (options.pose && usable(options.pose)) || [corner.x, corner.y, corner.z, corner.w];
   return options.drifting && options.speed !== 0 ? { kind: "drifting", pose } : { kind: "resting", pose };
 }

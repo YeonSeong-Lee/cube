@@ -1,5 +1,8 @@
 // Each screen is a small cathode-ray tube: a bulged picture, scan lines, grain, a tint of its own,
 // and a burst of static whenever its channel changes.
+// One hash for both shaders.
+const glslHash = /* glsl */ `float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }`;
+
 export const vertexShader = /* glsl */ `
   attribute float aChannel;
   attribute float aSwitch;
@@ -9,7 +12,7 @@ export const vertexShader = /* glsl */ `
   varying float vSwitch;
   varying vec4 vLook;
   varying vec2 vDrift;
-  float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+  ${glslHash}
   void main() {
     vUv = uv;
     vChannel = aChannel;
@@ -31,7 +34,7 @@ export const fragmentShader = /* glsl */ `
   varying float vSwitch;
   varying vec4 vLook;
   varying vec2 vDrift;
-  float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+  ${glslHash}
   vec3 tint(float index) {
     if (index < 1.5) return vec3(1.0, 0.18, 0.62);
     if (index < 2.5) return vec3(0.1, 0.9, 1.0);

@@ -79,11 +79,14 @@ const dragged: { [T in DragEffect["type"]]: Handler<Extract<DragEffect, { type: 
 const cancel = (state: CubeState, rules: CubeRules, effects: CubeEffect[]): CubeState =>
   on.pointer(state, { type: "pointer", pointer: { type: "cancel" } }, rules, effects);
 
+/** The lifecycle events only move the lifecycle. */
+const stepLife: Handler<LifecycleEvent> = (state, event) => ({ ...state, life: transition(state.life, event) });
+
 // What each event does to the product.
 const on: { [T in CubeEvent["type"]]: Handler<Extract<CubeEvent, { type: T }>> } = {
-  change: (state, event) => ({ ...state, life: transition(state.life, event) }),
-  fail: (state, event) => ({ ...state, life: transition(state.life, event) }),
-  dispose: (state, event) => ({ ...state, life: transition(state.life, event) }),
+  change: stepLife,
+  fail: stepLife,
+  dispose: stepLife,
   controls: (state, event) => ({ ...state, controls: { ...state.controls, ...event.controls } }),
   // Time passes only while running. A drag holds the whole cube's turning, but not the slices or the screens.
   frame: (state, { dt }, rules, effects) => {

@@ -3,7 +3,7 @@ import { createBroadcast } from "./broadcast";
 import { stepCube, type CubeEffect, type CubeEvent, type CubeRules, type CubeState } from "./cube-machine";
 import { createCube, settle, type Twist } from "./cube-state";
 import { attachDrag } from "./drag";
-import { isShown, startLifecycle, type Conditions } from "./lifecycle";
+import { isFinal, isShown, startLifecycle, type Conditions } from "./lifecycle";
 import { startLineup } from "./lineup";
 import { resolveOptions, type Pose, type ScreenCubeOptions } from "./options";
 import { startOrbit } from "./orbit";
@@ -87,8 +87,7 @@ export function createScreenCube(canvas: HTMLCanvasElement, options: ScreenCubeO
     clock: 0,
   };
   let frame = 0, last = 0, twists = 0, tuned = false;
-  // The stage holds on to these, so they are kept in step with the state rather than made anew.
-  const channels = [...cube.lineup.channels];
+  // The stage draws with this every frame, so it is kept in step with the state rather than made anew.
   const pose = new Quaternion(...cube.orbit.pose);
 
   const request = () => {
@@ -98,7 +97,7 @@ export function createScreenCube(canvas: HTMLCanvasElement, options: ScreenCubeO
     resolution: settings.resolution, crossOrigin: settings.crossOrigin, accent: settings.accent, changed: request,
   });
   const stage = createStage(canvas, {
-    cubies, screens, sheet: broadcast.texture, grid: broadcast.grid, channels,
+    cubies, screens, sheet: broadcast.texture, grid: broadcast.grid, channels: cube.lineup.channels,
     look: settings.look, accent: settings.accent, bodyColor: settings.bodyColor,
     maxPixelRatio: settings.maxPixelRatio, spread: settings.spread,
   });
@@ -112,7 +111,6 @@ export function createScreenCube(canvas: HTMLCanvasElement, options: ScreenCubeO
     },
     lineup: ({ epoch }) => settings.onLineup?.(epoch),
     switch: ({ index, channel }) => {
-      channels[index] = channel;
       stage.switchChannel(index, channel, cube.clock);
     },
     begin: () => { canvas.dataset.dragging = "true"; },
@@ -174,7 +172,7 @@ export function createScreenCube(canvas: HTMLCanvasElement, options: ScreenCubeO
 
   const change = (conditions: Partial<Conditions>) => send({ type: "change", conditions });
   const fail = (error: unknown) => {
-    if (cube.life.mode === "failed" || cube.life.mode === "disposed") return;
+    if (isFinal(cube.life.mode)) return;
     send({ type: "fail" });
     settings.onError?.(error instanceof Error ? error : new Error(String(error)));
   };
