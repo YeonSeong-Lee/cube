@@ -18,5 +18,5 @@ const bodies = modules.map(name => {
   return "// " + name + "\n" + code.trim();
 });
 const wrapper = read("src/ScreenCube.tsx").replace(/^import .* from "\.\/screen-cube";/m, 'import { ' + [...three].sort().join(", ") + ' } from "three";');
-mkdirSync("dist", { recursive: true });
-writeFileSync("dist/ScreenCube.tsx", [wrapper, ...bodies, "/*\n" + read("LICENSE") + "\n*/\n"].join("\n\n"));
+mkdirSync("21st", { recursive: true });
+writeFileSync("21st/ScreenCube.tsx", [wrapper, ...bodies, "/*\n" + read("LICENSE") + "\n*/\n"].join("\n\n"));

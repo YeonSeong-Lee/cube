@@ -1,5 +1,6 @@
 node_modules
 dist
+21st
 *.tgz
 .DS_Store
 demo/*.mp4

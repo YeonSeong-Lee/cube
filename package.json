@@ -18,7 +18,7 @@
   },
   "scripts": {
     "build": "tsdown",
-    "prepare:21st": "node scripts/prepare-21st.mjs && pnpm exec tsc --noEmit --strict --skipLibCheck --target es2022 --moduleResolution bundler --module esnext --jsx react-jsx dist/ScreenCube.tsx",
+    "prepare:21st": "node scripts/prepare-21st.mjs && pnpm exec tsc --noEmit --strict --skipLibCheck --target es2022 --moduleResolution bundler --module esnext --jsx react-jsx 21st/ScreenCube.tsx",
     "dev": "vite demo",
     "typecheck": "tsc",
     "test": "vitest run",
