@@ -254,6 +254,7 @@ Only the first concrete state to reach each abstract one is checked, so this exp
 ```sh
 pnpm install
 pnpm build && pnpm dev   # demo/ runs against dist/, what would be published, on 127.0.0.1:5188
+pnpm build:demo          # both demo pages, built into site/
 pnpm test
 pnpm typecheck
 ```
@@ -261,7 +262,8 @@ pnpm typecheck
 The demo at `/` is a scroll-through landing page: it opens on the Rubik's colours and changes what the screens show,
 the program and the spread as you scroll. The playground at `/playground/` has a control for every runtime option;
 it takes `?video=/clip.mp4` to put a clip on every other channel, and its buttons, or the keys `R L U D F B M E S`
-(with Shift for counter-clockwise), turn a face. Both expose the cube as `window.cube` for the console.
+(with Shift for counter-clockwise), turn a face. Both expose the cube as `window.cube` for the console. Every push to `main` deploys them to
+[GitHub Pages](https://yeonseong-lee.github.io/cube/) (`.github/workflows/pages.yml`).
 
 Tested with three 0.170 and 0.187 in desktop Chrome, and in Safari on the iOS 17.2 simulator (rendering, muted
 inline video, touch drag and scroll, reduced motion). Real iOS and Android devices, and other three versions, are
