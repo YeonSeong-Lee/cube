@@ -3,6 +3,8 @@
 A 3×3×3 cube of CRT screens that keeps turning like a Rubik's cube, drawn with [three.js](https://threejs.org).
 Give it images and videos; every one of the 54 screens plays one of them, as in a wall of televisions.
 
+**[Demo](https://yeonseong-lee.github.io/cube/)** · [Playground](https://yeonseong-lee.github.io/cube/playground/)
+
 - Quarter turns of random slices, endlessly; drag to spin it, with inertia.
 - Each screen is a tube: bulge, scan lines, grain, tint, mirror/zoom, and a burst of static when its channel changes.
 - All videos are drawn into **one** canvas texture; the 54 screens are one `InstancedMesh`, the 27 bodies another.
