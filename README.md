@@ -5,6 +5,8 @@ Give it images and videos; every one of the 54 screens plays one of them, as in 
 
 **[Demo](https://yeonseong-lee.github.io/cube/)** · [Playground](https://yeonseong-lee.github.io/cube/playground/)
 
+[![The demo page: the cube turning in Rubik's colours, then showing broadcast channels as the page scrolls](https://raw.githubusercontent.com/YeonSeong-Lee/cube/main/docs/demo.gif)](https://yeonseong-lee.github.io/cube/)
+
 - Quarter turns of random slices, endlessly; drag to spin it, with inertia.
 - Each screen is a tube: bulge, scan lines, grain, tint, mirror/zoom, and a burst of static when its channel changes.
 - All videos are drawn into **one** canvas texture; the 54 screens are one `InstancedMesh`, the 27 bodies another.
