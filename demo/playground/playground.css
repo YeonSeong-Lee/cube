@@ -1,0 +1,162 @@
+/* The landing's tokens and atmosphere (../story.css), with a control panel in place of the story. */
+:root {
+  --accent: #d6fb41;
+  --ink: #ecebe4;
+  --dim: #8d8f86;
+  --bg: #070807;
+  --card: rgba(10, 11, 10, 0.62);
+  --line: rgba(236, 235, 228, 0.12);
+  --display: "Instrument Serif", Georgia, serif;
+  --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --panel: 380px;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+html { background: var(--bg); }
+body {
+  margin: 0; min-height: 100svh; overflow: hidden;
+  color: var(--ink); font: 14px/1.5 var(--mono);
+  -webkit-font-smoothing: antialiased;
+}
+
+/* ---- atmosphere, behind the transparent canvas ---- */
+.atmosphere { position: fixed; inset: 0; pointer-events: none; }
+.atmosphere > div { position: absolute; inset: 0; }
+.floor {
+  right: var(--panel);
+  background:
+    radial-gradient(60% 38% at 50% 92%, rgba(214, 251, 65, 0.13), transparent 70%),
+    radial-gradient(40% 30% at 50% 45%, rgba(120, 140, 255, 0.06), transparent 70%),
+    linear-gradient(#0b0d0b, #050605 70%);
+}
+.scanlines {
+  background: repeating-linear-gradient(to bottom, rgba(255, 255, 255, 0.025) 0 1px, transparent 1px 3px);
+  mix-blend-mode: screen;
+}
+.vignette { background: radial-gradient(120% 90% at 40% 45%, transparent 45%, rgba(0, 0, 0, 0.75) 100%); }
+
+/* The cube fits itself to its canvas, so the canvas is the space left of the panel. */
+.stage { position: fixed; inset: 0 var(--panel) 0 0; }
+#cube { display: block; width: 100%; height: 100%; cursor: grab; }
+#cube[data-dragging] { cursor: grabbing; }
+
+.back {
+  position: fixed; left: 20px; top: 18px; z-index: 2;
+  color: var(--accent); font: 600 12px var(--mono); letter-spacing: 0.08em; text-transform: uppercase;
+  text-decoration: none; padding: 6px 0; border-bottom: 1px solid transparent;
+}
+.back:hover, .back:focus-visible { border-bottom-color: var(--accent); outline: none; }
+
+.readout {
+  position: fixed; left: 20px; bottom: 16px; margin: 0; z-index: 2;
+  display: flex; gap: 14px; align-items: center;
+  font-size: 11px; letter-spacing: 0.04em; color: var(--dim); text-transform: uppercase; pointer-events: none;
+}
+.readout b { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
+.readout .dot {
+  width: 7px; height: 7px; border-radius: 50%; background: var(--accent);
+  box-shadow: 0 0 10px var(--accent); animation: blink 2.4s steps(1) infinite;
+}
+@keyframes blink { 50% { opacity: 0.25; } }
+
+/* ---- the panel ---- */
+.panel {
+  position: fixed; top: 0; right: 0; bottom: 0; width: var(--panel); z-index: 2;
+  overflow-y: auto; overscroll-behavior: contain;
+  padding: 28px 28px 32px;
+  border-left: 1px solid var(--line);
+  background: var(--card);
+  backdrop-filter: blur(10px) saturate(1.2);
+  -webkit-backdrop-filter: blur(10px) saturate(1.2);
+}
+.panel header { margin-bottom: 8px; }
+h1 { margin: 0 0 8px; font: 400 48px/1 var(--display); letter-spacing: -0.01em; }
+em { font-family: var(--display); font-style: italic; color: var(--accent); }
+.panel header p { margin: 0; color: #c9c9c0; font-size: 13px; }
+
+section { padding: 18px 0 2px; border-top: 1px solid var(--line); margin-top: 16px; }
+h2 {
+  display: flex; justify-content: space-between; align-items: baseline;
+  margin: 0 0 10px; color: var(--accent); font: 400 11px var(--mono); letter-spacing: 0.16em; text-transform: uppercase;
+}
+h2 output { color: var(--ink); font-weight: 600; letter-spacing: 0.04em; font-variant-numeric: tabular-nums; }
+.note { margin: 10px 0 0; color: var(--dim); font-size: 11.5px; }
+kbd {
+  display: inline-block; min-width: 1.6em; padding: 0 4px; text-align: center;
+  border: 1px solid var(--line); border-radius: 3px; font: 600 10.5px/1.6 var(--mono); color: var(--ink);
+}
+
+button { font: 12px var(--mono); cursor: pointer; }
+button:focus-visible, input:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px; }
+
+.tabs { display: flex; gap: 6px; }
+.tabs button, .ghost, .move button {
+  padding: 8px 0; border: 1px solid var(--line); border-radius: 5px; background: transparent; color: var(--dim);
+  transition: color 0.2s, border-color 0.2s, background 0.2s;
+}
+.tabs button { flex: 1; }
+.tabs button[aria-pressed="true"] { color: var(--bg); background: var(--accent); border-color: var(--accent); font-weight: 600; }
+.tabs button:hover:not([aria-pressed="true"]), .ghost:hover, .move button:hover { color: var(--ink); border-color: var(--accent); }
+
+/* Switches read as an on-air lamp: lit when on. */
+.switches { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.switches button {
+  display: flex; align-items: center; gap: 9px; padding: 9px 10px; text-align: left;
+  border: 1px solid var(--line); border-radius: 5px; background: transparent; color: var(--dim);
+  transition: color 0.2s, border-color 0.2s;
+}
+.switches button::before {
+  content: ""; flex: none; width: 7px; height: 7px; border-radius: 50%;
+  background: transparent; border: 1px solid var(--dim); transition: background 0.2s, box-shadow 0.2s, border-color 0.2s;
+}
+.switches button[aria-pressed="true"] { color: var(--ink); border-color: rgba(214, 251, 65, 0.35); }
+.switches button[aria-pressed="true"]::before { background: var(--accent); border-color: var(--accent); box-shadow: 0 0 8px var(--accent); }
+.switches button:hover { border-color: var(--accent); }
+
+/* Spread: a thin track filled with the accent up to the thumb. */
+input[type="range"] {
+  --fill: 0%;
+  -webkit-appearance: none; appearance: none; width: 100%; height: 20px; margin: 0; background: transparent; cursor: pointer;
+}
+input[type="range"]::-webkit-slider-runnable-track {
+  height: 3px; border-radius: 2px;
+  background: linear-gradient(to right, var(--accent) var(--fill), var(--line) var(--fill));
+}
+input[type="range"]::-moz-range-track { height: 3px; border-radius: 2px; background: var(--line); }
+input[type="range"]::-moz-range-progress { height: 3px; border-radius: 2px; background: var(--accent); }
+input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none; width: 14px; height: 14px; margin-top: -5.5px; border-radius: 50%;
+  background: var(--accent); box-shadow: 0 0 10px rgba(214, 251, 65, 0.6); border: 0;
+}
+input[type="range"]::-moz-range-thumb { width: 14px; height: 14px; border-radius: 50%; background: var(--accent); border: 0; }
+
+/* Face turns: one row per axis (R M L, U E D, F S B), each face with its prime. */
+.moves { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.move { display: grid; grid-template-columns: 1fr 1fr; gap: 2px; }
+.move button { padding: 8px 0; font-weight: 600; color: var(--ink); }
+.move button:first-child { border-radius: 5px 0 0 5px; }
+.move button:last-child { border-radius: 0 5px 5px 0; color: var(--dim); }
+.move button:active, .ghost:active { background: rgba(214, 251, 65, 0.14); }
+.row { display: flex; gap: 6px; margin-top: 10px; }
+.ghost { flex: 1; }
+
+@media (prefers-reduced-motion: reduce) {
+  .readout .dot { animation: none; }
+  .tabs button, .ghost, .move button, .switches button, .switches button::before { transition: none; }
+}
+
+/* ---- small screens: the cube on top, the panel as a sheet below ---- */
+@media (max-width: 760px) {
+  :root { --sheet: 50svh; }
+  .stage { inset: 0 0 var(--sheet) 0; }
+  .floor { right: 0; bottom: var(--sheet); }
+  .panel {
+    top: auto; left: 0; width: auto; height: var(--sheet);
+    padding: 20px 16px 28px; border-left: 0; border-top: 1px solid var(--line); border-radius: 14px 14px 0 0;
+    background: rgba(8, 9, 8, 0.86);
+  }
+  h1 { font-size: 36px; }
+  .readout { left: auto; right: 16px; top: 22px; bottom: auto; gap: 10px; }
+  .readout span:nth-child(4) { display: none; }
+}

@@ -4,30 +4,86 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>screen-cube playground</title>
-  <style>
-    html, body { margin: 0; height: 100%; background: #060606; color: #d6fb41; font: 14px system-ui, sans-serif; }
-    canvas { display: block; width: 100%; height: 100%; cursor: grab; }
-    canvas[data-dragging] { cursor: grabbing; }
-    form { position: fixed; left: 16px; right: 16px; bottom: 16px; display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; }
-    label { display: flex; gap: 8px; align-items: center; white-space: nowrap; }
-    #moves { display: flex; flex-wrap: wrap; gap: 4px; }
-    #moves button { min-width: 2.6em; padding: 4px 6px; border: 1px solid #d6fb41; border-radius: 4px;
-      background: transparent; color: inherit; font: 600 13px ui-monospace, monospace; cursor: pointer; }
-    .back { position: fixed; left: 16px; top: 16px; color: inherit; font: 600 13px ui-monospace, monospace; text-decoration: none; }
-    .back:hover, .back:focus-visible { text-decoration: underline; }
-    #moves button:hover, #moves button:focus-visible { background: #d6fb4122; }
-  </style>
+  <meta name="theme-color" content="#070807" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;600&display=swap" />
+  <link rel="stylesheet" href="./playground.css" />
 </head>
 <body>
-  <a class="back" href="../">← screen-cube</a>
-  <canvas id="cube" aria-label="A cube of screens, turning"></canvas>
-  <form>
-    <label>spread <input id="spread" type="range" min="0" max="1" step="0.01" value="0" /></label>
-    <label><input id="paused" type="checkbox" /> paused</label>
-    <label><input id="still" type="checkbox" /> reduced motion</label>
-    <label><input id="twisting" type="checkbox" checked /> random twists</label>
-    <div id="moves" role="group" aria-label="Turn a face (keys: letter, Shift for counter-clockwise)"></div>
-  </form>
+  <div class="atmosphere" aria-hidden="true">
+    <div class="floor"></div>
+    <div class="scanlines"></div>
+    <div class="vignette"></div>
+  </div>
+
+  <div class="stage">
+    <canvas id="cube" aria-label="A cube of screens, turning"></canvas>
+  </div>
+
+  <a class="back" href="../"><span aria-hidden="true">←</span> screen-cube</a>
+
+  <p class="readout" aria-live="off">
+    <span class="dot" aria-hidden="true"></span>
+    <span>twists <b id="twists">0000</b></span>
+    <span>epoch <b id="epoch">00</b></span>
+    <span>videos <b id="playing">0</b></span>
+  </p>
+
+  <aside class="panel" aria-label="Controls">
+    <header>
+      <h1>Play<em>ground</em></h1>
+      <p>Every runtime option of the cube, on one panel. Drag the cube to spin it.</p>
+    </header>
+
+    <section>
+      <h2>Channels</h2>
+      <div class="tabs" role="group" aria-label="Channels">
+        <button type="button" data-set="rubik" aria-pressed="true">rubik</button>
+        <button type="button" data-set="broadcast" aria-pressed="false">broadcast</button>
+        <button type="button" data-set="everything" aria-pressed="false">both</button>
+      </div>
+    </section>
+
+    <section>
+      <h2>Program</h2>
+      <div class="tabs" role="group" aria-label="Program">
+        <button type="button" data-program="faces" aria-pressed="true">faces</button>
+        <button type="button" data-program="mosaic" aria-pressed="false">mosaic</button>
+        <button type="button" data-program="together" aria-pressed="false">together</button>
+      </div>
+      <p class="note">Lands with the next line-up.</p>
+    </section>
+
+    <section>
+      <h2><label for="spread">Spread</label> <output id="spread-value" for="spread">0.00</output></h2>
+      <input id="spread" type="range" min="0" max="1" step="0.01" value="0" />
+    </section>
+
+    <section>
+      <h2>Motion</h2>
+      <div class="switches">
+        <button type="button" data-switch="twisting" aria-pressed="true">random twists</button>
+        <button type="button" data-switch="drifting" aria-pressed="true">idle drift</button>
+        <button type="button" data-switch="draggable" aria-pressed="true">dragging</button>
+        <button type="button" data-switch="paused" aria-pressed="false">paused</button>
+        <button type="button" data-switch="reducedMotion" aria-pressed="false">reduced motion</button>
+      </div>
+    </section>
+
+    <section>
+      <h2>Turn a face</h2>
+      <div class="moves" id="moves" role="group" aria-label="Turn a face"></div>
+      <div class="row">
+        <button type="button" id="scramble" class="ghost">scramble</button>
+        <button type="button" id="face-on" class="ghost">face on</button>
+        <button type="button" id="corner" class="ghost">corner on</button>
+      </div>
+      <p class="note">Keys <kbd>R</kbd> <kbd>L</kbd> <kbd>U</kbd> <kbd>D</kbd> <kbd>F</kbd> <kbd>B</kbd>
+        <kbd>M</kbd> <kbd>E</kbd> <kbd>S</kbd>; hold <kbd>Shift</kbd> for prime.</p>
+    </section>
+  </aside>
+
   <script type="module" src="./main.ts"></script>
 </body>
 </html>
